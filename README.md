@@ -1,0 +1,77 @@
+# gdx-backend
+
+libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目标：只做桌面版本，
+用 SDL3 替代 GLFW 承担桌面窗口、事件循环、输入/输入法（IME）等平台层职责；
+渲染继续走 LWJGL OpenGL 绑定，音频复用 OpenAL。
+
+## 模块
+
+| 模块 | 说明 | 状态 |
+|------|------|------|
+| `sdl3` | SDL3 桌面后端（LWJGL 3.4+ 官方 SDL3 绑定 `org.lwjgl:lwjgl-sdl`） | **官方 lwjgl3 后端平替**：多窗口/IME/GL 协商/非连续渲染全通 |
+| `demo` | 后端测试/演示程序 | 多窗口/窗口回调/GL20-32/非连续渲染测试齐 |
+
+## 已实现（对齐官方 gdx-backend-lwjgl3 功能面）
+
+- **多窗口**：`newWindow(listener, config)`、每窗口独立 Graphics/Input/runnables、GL 上下文共享、事件按 windowID 路由、`makeCurrent` 切换 Gdx 静态
+- **WindowListener 全回调**：created/iconified/maximized/focusGained/focusLost/closeRequested（可取消关闭）/filesDropped（拖放）/refreshRequested
+- **输入层官方语义**：`InputEventQueue` 队列分发、key repeat、`isKeyPressed(ANY_KEY)`/justPressed、HdpiMode.Pixels 坐标缩放、catchKey
+- **窗口属性全集**：icon、位置、最小/最大尺寸限制、maximize/minimize/restore/focus/visible、透明帧缓冲、`fullscreenMode`/桌面全屏、title、vsync（per-context）
+- **GL 版本协商**：GLEmulation GL20（最高兼容，实测 GL 4.6）/GL30/31/32（core profile，实测 3.2 core）、MSAA/深度模板位深、双清屏初始背景色、seamless cubemap 自动启用
+- **非连续渲染**：`setContinuousRendering(false)` + `requestRendering()`，空闲用 `SDL_WaitEventTimeout` 等待（不空转）
+- **生命周期**：pauseWhenMinimized/pauseWhenLostFocus、resetDeltaTime、idleFPS
+- **IME 扩展**（SDL3 独有优势）：`SDL3Input.Sdl3TextInputDelegate`（组合输入事件上抛）、`setTextInputRectangle` 候选窗跟随
+- **文件对话框（SDL 3.2+ 原生）**：`Sdl3FileDialog`（open/save/pickFolder，异步回调转同步阻塞语义），可替代 lwjgl-nfd
+- **文件拖放**：`SDL3WindowListener.filesDropped(String[])` 原生事件（无需 GLFW 版的 render 钩子 hack）
+- **零 GLFW 拷贝复用**：官方后端的 GL20-32 转发、Files/Net/Preferences、OpenAL 音频栈（jlayer/jorbis 解码）已源码级拷贝（文件头标注 `COPIED VERBATIM`），不依赖官方后端 jar
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.1.0-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+
+## 与官方后端的已知差异（仅剩平台限制项）
+
+- ANGLE（macOS Metal GLES）不支持；macOS 窗口图标无效（与官方一致）
+- SDL3 为单图标 API（官方 GLFW 接受多尺寸数组由系统挑选；`setIcon` 取首个尺寸）
+- GL debug（`enableGLDebugging`）、GL30+ FORWARD_COMPATIBLE、`HdpiUtils.glViewport` resize、
+  F1-F24/锁键/小键盘边角键映射均已对齐官方
+
+> - **拖动 resize 语义**：与官方 GLFW 后端一致——拖动中画面冻结（Windows 模态循环阻塞主循环，
+>   呈现交由 DWM），松手后由 RESIZED 同步处理（`renderOnResize`）立即精确刷新。
+>   曾尝试 wndproc 子类化（FFM 直调 user32）实现拖动中实时渲染，实测 NVIDIA 驱动的交换链不随
+>   窗口重建（仍现黑区），已回滚；代码历史可查。
+> - **稳定性修复**：LWJGL 3.4.1 绑定的 `SDL_Event.SIZEOF` 与 natives DLL 实际 union 大小存在偏差，
+>   `SDL_PollEvent` 越界写导致堆损坏（0xc0000374，崩点漂移）——后端所有 SDL_Event 分配已加
+>   128 字节 padding 规避。
+> - 光标可见性用 SDL3 真实 API（`SDL_ShowCursor`/`SDL_HideCursor` 在 SDL3 中是设置函数而非
+>   SDL2 查询语义，`SDL_CursorVisible()` 为查询），`SystemCursor.None` 完整支持；另提供
+>   `SDL3Cursor.hideCursor()/showCursor()/isCursorVisible()` 公共 API。
+> - `autoIconify` 已模拟（FOCUS_LOST + 全屏 → 自动最小化，对齐 `GLFW_AUTO_ICONIFY`）。
+> - **resize 体验反超官方**：RESIZED 事件同步处理（立即更新帧缓冲/viewport + 渲染一帧），
+>   拖动调整窗口时内容实时跟随、无黑边；官方 GLFW 后端拖动 resize 时画面冻结到松手。
+> - 若遇到 LWJGL 绑定缺失的 SDL 函数，可用 Java 25 FFM 直调
+>   （`SDL.getLibrary().getFunctionAddress` + Linker；JVM 需 `--enable-native-access`）。
+
+## 技术选型（调研结论）
+
+- **无需自行用 Java FFM 生成 SDL3 绑定**：LWJGL 3.4.0（2026-01-18）起官方自带
+  SDL 3 绑定（`org.lwjgl:lwjgl-sdl`，包 `org.lwjgl.sdl`），3.4.1 内置 SDL 3.4.1。
+- LWJGL 3.4.x 在 JDK 25+ 默认启用 FFM 后端（无 JNI / sun.misc.Unsafe）。
+- libgdx 版本：1.14.2。
+- 核心动机之一：SDL3 原生提供 IME 组合输入事件（`SDL_TextEditingEvent` /
+  `SDL_TextInputEvent` / `SDL_SetTextInputProperties`），弥补 GLFW/libgdx 桌面后端
+  CJK 输入体验的短板。
+
+完整调研见 [docs/sdl3-research.md](docs/sdl3-research.md)。
+
+## 构建
+
+```bash
+./gradlew build                                # 全模块构建
+./gradlew :demo:run                            # 交互 demo（ESC 退出，F11 全屏，N 开第二窗口，C 切非连续渲染）
+./gradlew :demo:run -Dsdl3.gl=32               # GL32 core 上下文模式
+./gradlew :demo:run -Dsdl3.autoExitSeconds=5   # 无头冒烟：5 秒自动退出
+```
+
+要求 JDK 25+（与 bs-ui 桌面模块一致）。
+
+## 许可
+
+待定（计划 MPL 2.0，与 bs-ui 一致；从 libgdx (Apache 2.0) 借用的代码将保留原版权头）。

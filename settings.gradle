@@ -1,0 +1,5 @@
+rootProject.name = 'gdx-backend'
+
+// sdl3: SDL3 桌面后端（LWJGL 3.4+ 官方 SDL3 绑定，替代 GLFW 的窗口/事件/输入）
+// demo: 后端测试/演示程序
+include 'sdl3', 'demo'

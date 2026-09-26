@@ -1,0 +1,496 @@
+package cn.pingyuanren.gdx.backends.sdl3;
+
+import com.badlogic.gdx.ApplicationListener;
+import com.badlogic.gdx.Gdx;
+import com.badlogic.gdx.LifecycleListener;
+import com.badlogic.gdx.graphics.Pixmap;
+import com.badlogic.gdx.utils.Array;
+import com.badlogic.gdx.utils.Disposable;
+import com.badlogic.gdx.utils.GdxRuntimeException;
+import org.lwjgl.sdl.SDL_Event;
+import org.lwjgl.sdl.SDL_Surface;
+import org.lwjgl.sdl.SDLSurface;
+import org.lwjgl.sdl.SDLPixels;
+
+import static org.lwjgl.sdl.SDLEvents.*;
+import static org.lwjgl.sdl.SDLVideo.*;
+
+/**
+ * SDL3 窗口封装（结构对齐官方 {@code Lwjgl3Window}，Apache 2.0, See AUTHORS）：
+ * 每窗口独立的 GL 上下文、{@link SDL3Graphics}、{@link SDL3Input}、runnables 队列；
+ * 事件经 {@link SDL3Application} 主循环按 windowID 路由，再 postRunnable 到本窗口队列。
+ */
+public class SDL3Window implements Disposable {
+
+
+    private long windowHandle;
+    private long glContext;
+    private int windowID;
+    final ApplicationListener listener;
+    private final Array<LifecycleListener> lifecycleListeners;
+    final SDL3Application application;
+    private boolean listenerInitialized = false;
+    SDL3WindowListener windowListener;
+    private SDL3Graphics graphics;
+    private SDL3Input input;
+    final SDL3ApplicationConfiguration config;
+    private final Array<Runnable> runnables = new Array<>();
+    private final Array<Runnable> executedRunnables = new Array<>();
+    boolean iconified = false;
+    boolean focused = false;
+    boolean closeRequestedFlag = false;
+    private boolean requestRendering = false;
+    private String pendingDropFile;
+
+    SDL3Window(ApplicationListener listener, Array<LifecycleListener> lifecycleListeners,
+               SDL3ApplicationConfiguration config, SDL3Application application) {
+        this.listener = listener;
+        this.lifecycleListeners = lifecycleListeners;
+        this.windowListener = config.windowListener;
+        this.config = config;
+        this.application = application;
+    }
+
+    /** SDL 窗口与 GL 上下文创建（SDL3Application.createWindow 调用）。 */
+    void create(long windowHandle, long glContext) {
+        this.windowHandle = windowHandle;
+        this.glContext = glContext;
+        this.windowID = SDL_GetWindowID(windowHandle);
+        this.input = new SDL3Input(this);
+        this.graphics = new SDL3Graphics(this);
+        // 注：拖动 resize 采用与官方 GLFW 后端一致的语义：拖动中画面冻结
+        // （模态循环阻塞主循环，呈现交由 DWM），松手后由 RESIZED 同步处理
+        // （renderOnResize）立即正确刷新。曾尝试 wndproc 子类化（FFM 直调 user32）
+        // 在模态循环内实时渲染，实测 NVIDIA 驱动上交换链不随窗口重建仍现黑区，已回滚。
+        if (windowListener != null) {
+            windowListener.created(this);
+        }
+    }
+
+    public long getWindowHandle() {
+        return windowHandle;
+    }
+
+    public int getWindowID() {
+        return windowID;
+    }
+
+    public long getGLContext() {
+        return glContext;
+    }
+
+    // ------------------------------------------------------------------
+    // 窗口事件（SDL3Application 按 windowID 路由后调用；语义对齐官方 GLFW 回调）
+    // ------------------------------------------------------------------
+
+    void handleWindowEvent(SDL_Event event) {
+        int type = event.type();
+        switch (type) {
+            case SDL_EVENT_WINDOW_FOCUS_GAINED:
+                postRunnable(() -> {
+                    // 仅 pauseWhenLostFocus 场景配对 resume（最小化的恢复在 RESTORED 分支）
+                    if (config.pauseWhenLostFocus) {
+                        synchronized (lifecycleListeners) {
+                            for (LifecycleListener l : lifecycleListeners) l.resume();
+                        }
+                        listener.resume();
+                        if (graphics != null) graphics.resetDeltaTime();
+                    }
+                    if (windowListener != null) windowListener.focusGained();
+                    focused = true;
+                });
+                break;
+            case SDL_EVENT_WINDOW_FOCUS_LOST:
+                postRunnable(() -> {
+                    if (windowListener != null) windowListener.focusLost();
+                    // 模拟 GLFW_AUTO_ICONIFY：全屏窗口失焦时自动最小化让出屏幕
+                    if (config.autoIconify && graphics != null && graphics.isFullscreen()) {
+                        iconifyWindow();
+                    }
+                    if (config.pauseWhenLostFocus) {
+                        synchronized (lifecycleListeners) {
+                            for (LifecycleListener l : lifecycleListeners) l.pause();
+                        }
+                        listener.pause();
+                    }
+                    focused = false;
+                });
+                break;
+            case SDL_EVENT_WINDOW_MINIMIZED:
+                postRunnable(() -> {
+                    if (windowListener != null) windowListener.iconified(true);
+                    iconified = true;
+                    if (config.pauseWhenMinimized) {
+                        synchronized (lifecycleListeners) {
+                            for (LifecycleListener l : lifecycleListeners) l.pause();
+                        }
+                        listener.pause();
+                    }
+                });
+                break;
+            case SDL_EVENT_WINDOW_RESTORED:
+                postRunnable(() -> {
+                    if (windowListener != null) {
+                        windowListener.iconified(false);
+                        windowListener.maximized(false);
+                    }
+                    iconified = false;
+                    if (config.pauseWhenMinimized) {
+                        synchronized (lifecycleListeners) {
+                            for (LifecycleListener l : lifecycleListeners) l.resume();
+                        }
+                        listener.resume();
+                        if (graphics != null) graphics.resetDeltaTime();
+                    }
+                });
+                break;
+            case SDL_EVENT_WINDOW_MAXIMIZED:
+                postRunnable(() -> {
+                    if (windowListener != null) windowListener.maximized(true);
+                });
+                break;
+            case SDL_EVENT_WINDOW_RESIZED: {
+                // 同步渲染一帧（正常路径：poll 后主循环阶段）
+                renderOnResize();
+                break;
+            }
+            case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+                // HiDPI 比例变化（RESIZED 通常伴随触发，只刷新帧缓冲信息不重复回调）
+                postRunnable(() -> {
+                    if (graphics != null) graphics.updateFramebufferInfo();
+                });
+                break;
+            case SDL_EVENT_WINDOW_EXPOSED:
+                postRunnable(() -> {
+                    if (windowListener != null) windowListener.refreshRequested();
+                    requestRendering();
+                });
+                break;
+            case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+                postRunnable(() -> {
+                    if (windowListener == null || windowListener.closeRequested()) {
+                        closeRequestedFlag = true;
+                    }
+                });
+                break;
+            case SDL_EVENT_WINDOW_SHOWN:
+            case SDL_EVENT_WINDOW_HIDDEN:
+            case SDL_EVENT_WINDOW_MOVED:
+            case SDL_EVENT_WINDOW_DISPLAY_CHANGED:
+            default:
+                break;
+        }
+    }
+
+    void handleDropEvent(SDL_Event event, boolean complete) {
+        var drop = event.drop();
+        if (typeOf(event) == SDL_EVENT_DROP_FILE && drop.dataString() != null) {
+            pendingDropFile = drop.dataString();
+        }
+        if (complete) {
+            final String file = pendingDropFile;
+            pendingDropFile = null;
+            if (file != null) {
+                postRunnable(() -> {
+                    if (windowListener != null) windowListener.filesDropped(new String[]{file});
+                });
+            }
+        }
+    }
+
+    private int typeOf(SDL_Event event) {
+        return event.type();
+    }
+
+    // ------------------------------------------------------------------
+    // 帧驱动（对齐官方 update()：渲染决策 + input drain + listener 生命周期）
+    // ------------------------------------------------------------------
+
+    boolean update() {
+        if (!listenerInitialized) {
+            initializeListener();
+        }
+        synchronized (runnables) {
+            executedRunnables.addAll(runnables);
+            runnables.clear();
+        }
+        for (Runnable runnable : executedRunnables) {
+            runnable.run();
+        }
+        boolean shouldRender = executedRunnables.size > 0 || graphics.isContinuousRendering();
+        executedRunnables.clear();
+
+        if (!iconified) input.update();
+
+        synchronized (this) {
+            shouldRender |= requestRendering && !iconified;
+            requestRendering = false;
+        }
+
+        if (shouldRender) {
+            graphics.update();
+            listener.render();
+            SDL_GL_SwapWindow(getWindowHandle());
+        }
+
+        if (!iconified) input.prepareNext();
+
+        return shouldRender;
+    }
+
+    /**
+     * resize/expose 时的同步渲染：立即更新帧缓冲/viewport、回调 listener.resize
+     * 并渲染交换一帧。除主循环路径外，Windows 拖动 resize 的模态循环期间由
+     * SDL3Application 注册的 event watch 在事件入队栈上直接调用（主循环彼时
+     * 阻塞在 SDL_PollEvent 内部），从而做到拖动过程画面实时跟随、无黑边。
+     */
+    void renderOnResize() {
+        if (graphics == null || !isListenerInitialized()) return;
+        long now = System.nanoTime();
+        if (now - lastResizeRenderNanos < 8_000_000L) return; // 8ms 节流：watch 与主循环路径去重
+        lastResizeRenderNanos = now;
+        SDL3Window previous = application.getCurrentWindow();
+        if (previous != this) makeCurrent();
+        try {
+            graphics.updateFramebufferInfo();
+            com.badlogic.gdx.graphics.glutils.HdpiUtils.glViewport(0, 0,
+                    graphics.getWidth(), graphics.getHeight());
+            listener.resize(graphics.getWidth(), graphics.getHeight());
+            graphics.update();
+            listener.render();
+            SDL_GL_SwapWindow(getWindowHandle());
+        } finally {
+            if (previous != null && previous != this) previous.makeCurrent();
+        }
+    }
+
+    private long lastResizeRenderNanos;
+
+    /**
+     * 程序性窗口操作（全屏切换/SetWindowSize 等）期间抑制 wndproc 的同步渲染：
+     * 这些 SDL 调用的 native 栈内会同步触发 WM_SIZE → 子类 wndproc 回调，
+     * 若在其中重入 SDL 窗口函数会导致崩溃/死锁。
+     */
+    private volatile boolean watchSuppressed;
+
+    void setWatchSuppressed(boolean suppressed) {
+        this.watchSuppressed = suppressed;
+    }
+
+    boolean shouldClose() {
+        return closeRequestedFlag;
+    }
+
+    void requestRendering() {
+        synchronized (this) {
+            this.requestRendering = true;
+        }
+    }
+
+    void initializeListener() {
+        if (!listenerInitialized) {
+            listener.create();
+            listener.resize(graphics.getWidth(), graphics.getHeight());
+            listenerInitialized = true;
+        }
+    }
+
+    /** 切换 GL 上下文与 Gdx 静态（多窗口关键，对齐官方 makeCurrent）。 */
+    void makeCurrent() {
+        Gdx.graphics = graphics;
+        Gdx.gl32 = graphics.getGL32();
+        Gdx.gl31 = Gdx.gl32 != null ? Gdx.gl32 : graphics.getGL31();
+        Gdx.gl30 = Gdx.gl31 != null ? Gdx.gl31 : graphics.getGL30();
+        Gdx.gl20 = Gdx.gl30 != null ? Gdx.gl30 : graphics.getGL20();
+        Gdx.gl = Gdx.gl20;
+        Gdx.input = input;
+
+        SDL_GL_MakeCurrent(getWindowHandle(), getGLContext());
+    }
+
+    boolean isListenerInitialized() {
+        return listenerInitialized;
+    }
+
+    // ------------------------------------------------------------------
+    // 公共窗口 API（对齐官方）
+    // ------------------------------------------------------------------
+
+    public ApplicationListener getListener() {
+        return listener;
+    }
+
+    public SDL3WindowListener getWindowListener() {
+        return windowListener;
+    }
+
+    public void setWindowListener(SDL3WindowListener listener) {
+        this.windowListener = listener;
+    }
+
+    /** 投递 Runnable 到本窗口事件队列（runnable 中访问 Gdx 静态时用它而非 Application#postRunnable）。 */
+    public void postRunnable(Runnable runnable) {
+        synchronized (runnables) {
+            runnables.add(runnable);
+        }
+    }
+
+    /** 设置窗口位置（逻辑坐标，跨显示器虚拟桌面）。 */
+    public void setPosition(int x, int y) {
+        SDL_SetWindowPosition(getWindowHandle(), x, y);
+    }
+
+    public int getPositionX() {
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var x = stack.mallocInt(1);
+            var y = stack.mallocInt(1);
+            SDL_GetWindowPosition(getWindowHandle(), x, y);
+            return x.get(0);
+        }
+    }
+
+    public int getPositionY() {
+        try (var stack = org.lwjgl.system.MemoryStack.stackPush()) {
+            var x = stack.mallocInt(1);
+            var y = stack.mallocInt(1);
+            SDL_GetWindowPosition(getWindowHandle(), x, y);
+            return y.get(0);
+        }
+    }
+
+    /** 设置窗口可见性（不可见窗口仍调用其 {@link ApplicationListener}）。 */
+    public void setVisible(boolean visible) {
+        if (visible) {
+            SDL_ShowWindow(getWindowHandle());
+        } else {
+            SDL_HideWindow(getWindowHandle());
+        }
+    }
+
+    /** 关闭本窗口（pause 并 dispose 关联 {@link ApplicationListener}）。 */
+    public void closeWindow() {
+        closeRequestedFlag = true;
+    }
+
+    /** 最小化（iconified 窗口在恢复前不调用其 {@link ApplicationListener}）。 */
+    public void iconifyWindow() {
+        SDL_MinimizeWindow(getWindowHandle());
+    }
+
+    public boolean isIconified() {
+        return iconified;
+    }
+
+    /** 还原（取消最小化/最大化）。 */
+    public void restoreWindow() {
+        SDL_RestoreWindow(getWindowHandle());
+    }
+
+    /** 最大化。 */
+    public void maximizeWindow() {
+        SDL_MaximizeWindow(getWindowHandle());
+    }
+
+    /** 置前并获取输入焦点（窗口需可见且未最小化）。 */
+    public void focusWindow() {
+        SDL_RaiseWindow(getWindowHandle());
+    }
+
+    public boolean isFocused() {
+        return focused;
+    }
+
+    /** 请求用户注意（任务栏闪烁）。 */
+    public void flash() {
+        try {
+            org.lwjgl.sdl.SDLVideo.class.getMethod("SDL_FlashWindow", long.class, int.class)
+                    .invoke(null, getWindowHandle(), 3 /* SDL_FLASH_BOUNCING_UNTIL_FOCUSED */);
+        } catch (ReflectiveOperationException ignored) {
+            // 绑定无该函数时忽略
+        }
+    }
+
+    /** 设置窗口标题栏/任务栏图标（macOS 无效）。多尺寸时自动挑最接近 32-48px 的
+     * （Windows 任务栏按 SM_CXICON 请求，过大尺寸的 HICON 兼容性差）。
+     *
+     * @return SDL_SetWindowIcon 是否成功 */
+    public boolean setIcon(Pixmap... images) {
+        if (com.badlogic.gdx.utils.SharedLibraryLoader.os == com.badlogic.gdx.utils.Os.MacOsX) return false;
+        if (images == null || images.length == 0) return false;
+        Pixmap best = images[0];
+        for (Pixmap image : images) {
+            int a = Math.abs(best.getWidth() - 40);
+            int b = Math.abs(image.getWidth() - 40);
+            if (b < a) best = image;
+        }
+        Pixmap copy = best;
+        if (best.getFormat() != Pixmap.Format.RGBA8888) {
+            copy = new Pixmap(best.getWidth(), best.getHeight(), Pixmap.Format.RGBA8888);
+            copy.setBlending(Pixmap.Blending.None);
+            copy.drawPixmap(best, 0, 0);
+        }
+        try {
+            // 注：RGBA32 直传实测颜色正确（SDL 内部会做格式转换），勿手动转 BGRA——
+            // 曾按 SDL main 分支源码断言（ARGB8888）改过一版 BGRA，实测通道错乱，已回滚
+            SDL_Surface surface = SDLSurface.SDL_CreateSurfaceFrom(copy.getWidth(), copy.getHeight(),
+                    SDLPixels.SDL_PIXELFORMAT_RGBA32, copy.getPixels(), copy.getWidth() * 4);
+            if (surface == null) {
+                throw new com.badlogic.gdx.utils.GdxRuntimeException(
+                        "SDL_CreateSurfaceFrom failed: " + SDL3Util.getLastError());
+            }
+            boolean ok = SDL_SetWindowIcon(getWindowHandle(), surface);
+            SDLSurface.SDL_DestroySurface(surface);
+            return ok;
+        } finally {
+            if (copy != best) copy.dispose();
+        }
+    }
+
+    public void setTitle(CharSequence title) {
+        SDL_SetWindowTitle(getWindowHandle(), title);
+    }
+
+    /** 设置窗口最小/最大尺寸限制（-1 不限制；全屏或不可调整大小时无效）。 */
+    public void setSizeLimits(int minWidth, int minHeight, int maxWidth, int maxHeight) {
+        if (minWidth > -1) SDL_SetWindowMinimumSize(getWindowHandle(), minWidth, minHeight > -1 ? minHeight : minWidth);
+        if (minHeight > -1 && minWidth <= -1) SDL_SetWindowMinimumSize(getWindowHandle(), 0, minHeight);
+        if (maxWidth > -1) SDL_SetWindowMaximumSize(getWindowHandle(), maxWidth, maxHeight > -1 ? maxHeight : maxWidth);
+        if (maxHeight > -1 && maxWidth <= -1) SDL_SetWindowMaximumSize(getWindowHandle(), 0, maxHeight);
+    }
+
+    SDL3Graphics getGraphics() {
+        return graphics;
+    }
+
+    SDL3Input getInput() {
+        return input;
+    }
+
+    SDL3ApplicationConfiguration getConfig() {
+        return config;
+    }
+
+    @Override
+    public void dispose() {
+        if (input != null) input.setTextInputEnabled(false);
+        listener.pause();
+        listener.dispose();
+        if (graphics != null) graphics.dispose();
+        if (input != null) input.dispose();
+        if (getGLContext() != 0) SDL_GL_DestroyContext(getGLContext());
+        if (getWindowHandle() != 0) SDL_DestroyWindow(getWindowHandle());
+    }
+
+    @Override
+    public int hashCode() {
+        final int prime = 31;
+        return prime * 1 + (int) (getWindowHandle() ^ (getWindowHandle() >>> 32));
+    }
+
+    @Override
+    public boolean equals(Object obj) {
+        if (this == obj) return true;
+        if (obj == null || getClass() != obj.getClass()) return false;
+        return getWindowHandle() == ((SDL3Window) obj).getWindowHandle();
+    }
+}

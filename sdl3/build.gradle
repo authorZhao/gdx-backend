@@ -1,0 +1,69 @@
+plugins {
+    id 'java-library'
+    id 'maven-publish'
+}
+
+publishing {
+    publications {
+        maven(MavenPublication) {
+            from components.java
+        }
+    }
+}
+
+dependencies {
+    // libgdx 核心（Application/Input/Graphics 等接口）
+    api "com.badlogicgames.gdx:gdx:$gdxVersion"
+
+    // 零 GLFW 的类（GL20-32 转发、Files/Net/Preferences、OpenAL 音频栈）已从官方
+    // gdx-backend-lwjgl3 1.14.2 源码级拷贝到 com.badlogic.gdx.backends.lwjgl3 包
+    // （文件头标注 COPIED VERBATIM），不再依赖官方后端 jar。
+
+    // libgdx 自身 JNI natives（BufferUtils 等），由 Lwjgl3NativesLoader 加载
+    runtimeOnly "com.badlogicgames.gdx:gdx-platform:$gdxVersion:natives-desktop"
+
+    // 音频解码（拷贝的官方 audio 栈需要；坐标同官方 gdx-backend-lwjgl3）
+    implementation "com.badlogicgames.jlayer:jlayer:1.0.1-gdx"
+    implementation "org.jcraft:jorbis:0.0.17"
+
+    // LWJGL 3.4.x：SDL3 绑定 + GL；3.4.0 起官方内置 SDL3 绑定，
+    // JDK 25+ 默认启用 FFM 后端（无 JNI/Unsafe）
+    implementation platform("org.lwjgl:lwjgl-bom:$lwjglVersion")
+    implementation "org.lwjgl:lwjgl"
+    implementation "org.lwjgl:lwjgl-sdl"
+    implementation "org.lwjgl:lwjgl-opengl"
+    implementation "org.lwjgl:lwjgl-openal"
+    implementation "org.lwjgl:lwjgl-stb"
+
+    // 三大桌面平台 natives（本项目只做桌面）
+    runtimeOnly "org.lwjgl:lwjgl::natives-windows"
+    runtimeOnly "org.lwjgl:lwjgl::natives-windows-arm64"
+    runtimeOnly "org.lwjgl:lwjgl::natives-linux"
+    runtimeOnly "org.lwjgl:lwjgl::natives-linux-arm64"
+    runtimeOnly "org.lwjgl:lwjgl::natives-macos"
+    runtimeOnly "org.lwjgl:lwjgl::natives-macos-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-sdl::natives-windows"
+    runtimeOnly "org.lwjgl:lwjgl-sdl::natives-windows-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-sdl::natives-linux"
+    runtimeOnly "org.lwjgl:lwjgl-sdl::natives-linux-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-sdl::natives-macos"
+    runtimeOnly "org.lwjgl:lwjgl-sdl::natives-macos-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::natives-windows"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::natives-windows-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::natives-linux"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::natives-linux-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::natives-macos"
+    runtimeOnly "org.lwjgl:lwjgl-opengl::natives-macos-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-openal::natives-windows"
+    runtimeOnly "org.lwjgl:lwjgl-openal::natives-windows-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-openal::natives-linux"
+    runtimeOnly "org.lwjgl:lwjgl-openal::natives-linux-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-openal::natives-macos"
+    runtimeOnly "org.lwjgl:lwjgl-openal::natives-macos-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-stb::natives-windows"
+    runtimeOnly "org.lwjgl:lwjgl-stb::natives-windows-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-stb::natives-linux"
+    runtimeOnly "org.lwjgl:lwjgl-stb::natives-linux-arm64"
+    runtimeOnly "org.lwjgl:lwjgl-stb::natives-macos"
+    runtimeOnly "org.lwjgl:lwjgl-stb::natives-macos-arm64"
+}

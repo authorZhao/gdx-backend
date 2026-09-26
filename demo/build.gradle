@@ -1,0 +1,34 @@
+plugins {
+    id 'application'
+}
+
+def mainClassName = project.findProperty('mainClass')?.toString()
+        ?: 'cn.pingyuanren.gdx.backend.demo.Sdl3DemoLauncher'
+application.setMainClass(mainClassName)
+
+dependencies {
+    implementation project(':sdl3')
+
+    // demo 可能直接引用 gdx API（ApplicationListener 等）
+    implementation "com.badlogicgames.gdx:gdx:$gdxVersion"
+
+    // 中文渲染（系统字体 + freetype，缺字动态加载）
+    implementation "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
+    implementation "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"
+}
+
+run {
+    setIgnoreExitValue(true)
+
+    // native 崩溃诊断：崩溃日志定向输出；FFM 直调需 native access 授权
+    jvmArgs "-XX:ErrorFile=J:/work_note/space2/gdx-backend/build/hs_err.log", "--enable-native-access=ALL-UNNAMED"
+
+    // 转发 gdx.* / bs.* / sdl3.* 系统属性到运行 JVM
+    System.getProperties().each { k, v ->
+        def key = k.toString()
+        if (key.startsWith('gdx.') || key.startsWith('bs.') || key.startsWith('sdl3.')) systemProperty key, v
+    }
+
+    def os = System.properties['os.name'].toLowerCase()
+    if (os.contains('mac')) jvmArgs += "-XstartOnFirstThread"
+}

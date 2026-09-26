@@ -1,0 +1,21 @@
+// 根构建：所有子模块的公共配置（bs-ui 同款模式：版本统一走 gradle.properties）
+subprojects {
+    apply plugin: 'java-library'
+
+    group = 'cn.pingyuanren'
+    version = projectVersion
+
+    repositories {
+        mavenCentral()
+    }
+
+    java.sourceCompatibility = JavaVersion.VERSION_25
+    java.targetCompatibility = JavaVersion.VERSION_25
+    if (JavaVersion.current().isJava9Compatible()) {
+        compileJava.options.release.set(25)
+    }
+
+    tasks.withType(JavaCompile).configureEach {
+        options.encoding = 'UTF-8'
+    }
+}

@@ -1,0 +1,176 @@
+package cn.pingyuanren.gdx.backends.sdl3;
+
+import com.badlogic.gdx.Files.FileType;
+
+/**
+ * SDL3 后端应用配置（对齐官方 {@code Lwjgl3ApplicationConfiguration}，Apache 2.0, See AUTHORS）。
+ * 继承 {@link SDL3WindowConfiguration}（主窗口的窗口级配置）。
+ */
+public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
+
+    public enum GLEmulation {
+        GL20, GL30, GL31, GL32
+    }
+
+    /**
+     * IME 界面实现方式（对应 SDL hint {@code SDL_IME_IMPLEMENTED_UI}）。
+     * <ul>
+     *   <li>{@link #OS}：系统原生 IME 界面（Windows 微软拼音原生候选窗，与 GLFW 后端观感一致，默认）</li>
+     *   <li>{@link #SDL}：SDL 自绘 IME 界面（观感依 SDL 而定）</li>
+     *   <li>{@link #APP}：应用自绘（SDL 只发 TextEditing 事件，不显示任何 IME 界面）</li>
+     * </ul>
+     */
+    public enum ImeImplementedUi {
+        OS("0"), SDL("1"), APP("2");
+
+        final String value;
+
+        ImeImplementedUi(String value) {
+            this.value = value;
+        }
+    }
+
+    GLEmulation glEmulation = GLEmulation.GL20;
+    int gl30ContextMajorVersion = 3;
+    int gl30ContextMinorVersion = 2;
+
+    int r = 8, g = 8, b = 8, a = 8;
+    int depth = 16, stencil = 0;
+    int samples = 0;
+    boolean transparentFramebuffer;
+
+    int idleFPS = 60;
+    int foregroundFPS = 0;
+
+    boolean pauseWhenMinimized = true;
+    boolean pauseWhenLostFocus = false;
+
+    boolean disableAudio = false;
+
+    int audioDeviceSimultaneousSources = 16;
+    int audioDeviceBufferSize = 512;
+    int audioDeviceBufferCount = 9;
+
+    /** 网络请求最大线程数 */
+    int maxNetThreads = Integer.MAX_VALUE;
+
+    String preferencesDirectory = ".prefs/";
+    FileType preferencesFileType = FileType.External;
+
+    ImeImplementedUi imeUi = ImeImplementedUi.OS;
+
+    /** 开启 GL debug output（驱动把 GL 调试消息打到 debugStream） */
+    boolean debug = false;
+    java.io.PrintStream debugStream = System.err;
+
+    static SDL3ApplicationConfiguration copy(SDL3ApplicationConfiguration config) {
+        SDL3ApplicationConfiguration copy = new SDL3ApplicationConfiguration();
+        copy.set(config);
+        return copy;
+    }
+
+    void set(SDL3ApplicationConfiguration config) {
+        setWindowConfiguration(config);
+        glEmulation = config.glEmulation;
+        gl30ContextMajorVersion = config.gl30ContextMajorVersion;
+        gl30ContextMinorVersion = config.gl30ContextMinorVersion;
+        r = config.r;
+        g = config.g;
+        b = config.b;
+        a = config.a;
+        depth = config.depth;
+        stencil = config.stencil;
+        samples = config.samples;
+        transparentFramebuffer = config.transparentFramebuffer;
+        idleFPS = config.idleFPS;
+        foregroundFPS = config.foregroundFPS;
+        pauseWhenMinimized = config.pauseWhenMinimized;
+        pauseWhenLostFocus = config.pauseWhenLostFocus;
+        disableAudio = config.disableAudio;
+        audioDeviceSimultaneousSources = config.audioDeviceSimultaneousSources;
+        audioDeviceBufferSize = config.audioDeviceBufferSize;
+        audioDeviceBufferCount = config.audioDeviceBufferCount;
+        maxNetThreads = config.maxNetThreads;
+        preferencesDirectory = config.preferencesDirectory;
+        preferencesFileType = config.preferencesFileType;
+        imeUi = config.imeUi;
+        debug = config.debug;
+        debugStream = config.debugStream;
+    }
+
+    /** 设置 GL 仿真层级（默认 {@link GLEmulation#GL20}）。GL30+ 使用 core profile。 */
+    public void useGL(GLEmulation emulation) {
+        this.glEmulation = emulation;
+    }
+
+    /** GL30+ core profile 主/次版本（默认 3.2）。 */
+    public void setGL30ContextVersion(int major, int minor) {
+        this.gl30ContextMajorVersion = major;
+        this.gl30ContextMinorVersion = minor;
+    }
+
+    /** 设置帧缓冲位深等属性。 */
+    public void setFramebufferConfig(int r, int g, int b, int a, int depth, int stencil, int samples) {
+        this.r = r;
+        this.g = g;
+        this.b = b;
+        this.a = a;
+        this.depth = depth;
+        this.stencil = stencil;
+        this.samples = samples;
+    }
+
+    /** @param transparent 帧缓冲是否透明 */
+    public void setTransparentFramebuffer(boolean transparent) {
+        this.transparentFramebuffer = transparent;
+    }
+
+    /** 无渲染请求时的空闲帧率（非连续渲染模式，默认 60）。 */
+    public void setIdleFPS(int fps) {
+        this.idleFPS = fps;
+    }
+
+    /** 前台目标帧率（0 = 不限，vSync 优先）。 */
+    public void setForegroundFPS(int fps) {
+        this.foregroundFPS = fps;
+    }
+
+    /** @param pause 最小化时是否 pause {@link com.badlogic.gdx.ApplicationListener}（默认 true） */
+    public void setPauseWhenMinimized(boolean pause) {
+        this.pauseWhenMinimized = pause;
+    }
+
+    /** @param pause 失焦时是否 pause {@link com.badlogic.gdx.ApplicationListener}（默认 false） */
+    public void setPauseWhenLostFocus(boolean pause) {
+        this.pauseWhenLostFocus = pause;
+    }
+
+    /** @param disable 完全禁用音频 */
+    public void disableAudio(boolean disable) {
+        this.disableAudio = disable;
+    }
+
+    /** OpenAL 设备参数。 */
+    public void setAudioConfig(int simultaneousSources, int bufferSize, int bufferCount) {
+        this.audioDeviceSimultaneousSources = simultaneousSources;
+        this.audioDeviceBufferSize = bufferSize;
+        this.audioDeviceBufferCount = bufferCount;
+    }
+
+    /** Preferences 存储目录与文件类型（默认 ".prefs/"，External）。 */
+    public void setPreferencesConfig(String preferencesDirectory, FileType preferencesFileType) {
+        this.preferencesDirectory = preferencesDirectory;
+        this.preferencesFileType = preferencesFileType;
+    }
+
+    /** IME 界面实现方式（默认 {@link ImeImplementedUi#OS} 系统原生，与 GLFW 一致）。 */
+    public void setImeImplementedUi(ImeImplementedUi ui) {
+        this.imeUi = ui;
+    }
+
+    /** 开启 GL debug output（需要 GL4.3+/KHR_debug 扩展，消息打到 debugStream）。 */
+    public void enableGLDebugging(java.io.PrintStream debugStream) {
+        this.debug = true;
+        this.debugStream = debugStream;
+    }
+}
