@@ -79,9 +79,10 @@ public class SDL3Application implements Application {
     final Array<Runnable> runnables = new Array<>();
     final Array<Runnable> executedRunnables = new Array<>();
     /**
-     * 主循环复用的事件缓冲。分配 SIZEOF+128 余量：LWJGL 3.4.1 绑定的 SDL_Event 尺寸
-     * 基于 pre-release 头文件，与 natives jar 内 DLL 的实际 union 大小可能存在偏差，
-     * SDL_PollEvent 按实际大小写入会越界破坏堆（0xc0000374）——padding 消化偏差。
+     * 主循环复用的事件缓冲。分配 SIZEOF+128 余量。实测（LWJGL 3.4.1 / 3.4.3 各一次）：绑定
+     * SDL_Event.SIZEOF=128，natives DLL 的 SDL_PollEvent 也恰好写 128 字节（SDL 3.4 的 union 自带
+     * Uint8 padding[128]），二者一致。多出的 128 字节只是防御余量：早期 0xc0000374 堆损坏时加的，
+     * 当时归因为尺寸偏差，真实根因未确认。
      */
     private final java.nio.ByteBuffer eventBuffer =
             org.lwjgl.system.MemoryUtil.memAlloc(SDL_Event.SIZEOF + 128);

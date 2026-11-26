@@ -509,7 +509,7 @@ public class SDL3Graphics implements Graphics {
      */
     private void waitForFullscreenEvent(int doneEventType, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;
-        // 同主循环 event：加 padding 防绑定的 SIZEOF 与 DLL 实际 union 偏差
+        // 同主循环 event：+128 防御余量（实测绑定 SIZEOF=128=DLL 写入量）
         java.nio.ByteBuffer evBuffer = org.lwjgl.system.MemoryUtil.memAlloc(SDL_Event.SIZEOF + 128);
         SDL_Event ev = SDL_Event.create(org.lwjgl.system.MemoryUtil.memAddress(evBuffer));
         try {

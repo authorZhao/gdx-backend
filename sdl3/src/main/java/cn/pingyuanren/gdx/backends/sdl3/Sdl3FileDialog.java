@@ -98,7 +98,7 @@ public final class Sdl3FileDialog {
                 // SendMessage，父窗口线程不泵会死锁（Win32 经典模态死锁）。
                 // 模态期间泵出的事件丢弃（父窗口已 disable，事件本就无效）。
                 java.nio.ByteBuffer evBuffer = org.lwjgl.system.MemoryUtil.memAlloc(
-                        SDL_Event.SIZEOF + 128); // padding：绑定 SIZEOF 与 DLL 实际大小偏差
+                        SDL_Event.SIZEOF + 128); // 同主循环 event：+128 防御余量（实测绑定 SIZEOF=128=DLL 写入量）
                 SDL_Event ev = SDL_Event.create(org.lwjgl.system.MemoryUtil.memAddress(evBuffer));
                 try {
                     while (done.getCount() > 0) {

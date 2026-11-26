@@ -5,7 +5,7 @@
 
 ## 总评
 
-| 维度 | GLFW (3.3.x/3.4) | SDL 3.4.1 | 判定 |
+| 维度 | GLFW (3.3.x/3.4) | SDL 3.4.x（LWJGL 3.4.1 时为预发布 3.4.1，现 3.4.14） | 判定 |
 |---|---|---|---|
 | 成熟度/稳定性 | ★★★★★ 十年打磨，Java 生态标配 | ★★★☆ 3.4 线快速迭代，绑定 2026-01 才进 LWJGL | GLFW |
 | IME/中文输入 | ★☆ 仅 char callback（无组合事件） | ★★★★★ TextEditing/TextInput/Area 全套 | **SDL3（本项目动机）** |
@@ -49,10 +49,13 @@
 ### 4. 绑定质量（LWJGL）
 
 - **GLFW**：LWJGL 绑定多年，与 natives 版本严格对齐。
-- **SDL3**：LWJGL 3.4.0 新增，**实测存在 pre-release 头文件与 natives DLL 的 `SDL_Event` 尺寸偏差**
-  ——`SDL_PollEvent` 越界写导致堆损坏（0xc0000374，崩点漂移极难定位；已用分配 padding 规避）。
+- **SDL3**：LWJGL 3.4.0 新增。~~实测存在 pre-release 头文件与 natives DLL 的 `SDL_Event` 尺寸偏差——
+  `SDL_PollEvent` 越界写导致堆损坏（0xc0000374，崩点漂移极难定位；已用分配 padding 规避）。~~
+  **更正（2026-11-26，升 LWJGL 3.4.3 时实测）**：3.4.1 与 3.4.3 的绑定 `SDL_Event.SIZEOF` 都是 128，
+  DLL 的 `SDL_PollEvent` 也恰好写 128 字节（SDL 3.4 头文件 union 自带 `Uint8 padding[128]`），
+  **不存在尺寸偏差**；当时堆损坏的真实根因未确认（可能来自 SDL 3.4.1 预发布版自身）。代码里的 +128 余量保留作防御。
   另有 API 严格性 surprise（如对话框 filter pattern 校验禁止 `*.png` 语法，只接受纯扩展名）。
-- **结论**：SDL3 绑定可用但需防御性写法；关注 LWJGL 3.4.2+ 的修复。
+- **结论**：SDL3 绑定可用但需防御性写法。
 
 ### 5. 事件回调的线程安全
 

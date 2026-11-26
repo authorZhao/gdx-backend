@@ -76,9 +76,10 @@ bs-ui 是构建在 libgdx scene2d 之上的 Bootstrap 5 风格 UI 组件库，�
 
 - 绑定 2026-01 才发布，生态使用量尚小，坑位还在暴露期。已知例：
   [LWJGL #1138](https://github.com/LWJGL/lwjgl3/issues/1138) `SDL_SetCursor`
-  绑定不接受 NULL cursor（SDL 本身支持传 NULL）。
+  绑定不接受 NULL cursor（SDL 本身支持传 NULL）。**3.4.3 已修**。
 - 内嵌的 SDL 3.4.1 在 SDL 侧是 pre-release 版本；若遇 SDL 行为异常，可先用
   `Configuration.SDL_LIBRARY_NAME`（LWJGL 惯例）指向自编译的 SDL3 动态库排查。
+  （2026-11-26 已升 LWJGL 3.4.3，内嵌 SDL 3.4.14 正式版，预发布风险关闭。）
 - 缓解策略：demo 模块常驻最小验证集（窗口/GL/事件/IME 冒烟），升级 LWJGL 时回归。
 
 ## 4. libgdx 版本现状
@@ -226,7 +227,7 @@ macOS 注意：与 GLFW 相同，主线程约束依旧（demo 的 run 任务保�
 | # | 风险/问题 | 影响 | 缓解 |
 |---|---|---|---|
 | 1 | `lwjgl-sdl` 绑定年轻（2026-01 发布），API 缺口/签名坑未知（如 #1138） | 中 | demo 冒烟集常驻；必要时升级 LWJGL 或 `Configuration.SDL_LIBRARY_NAME` 换自编译 SDL |
-| 2 | 内嵌 SDL 3.4.1 是 pre-release | 低 | 关注 SDL 3.4 正式版与 LWJGL 3.4.2+ |
+| 2 | 内嵌 SDL 3.4.1 是 pre-release | 低（已关闭：2026-11-26 升 LWJGL 3.4.3 = SDL 3.4.14 正式版） | 关注 SDL 3.4 正式版与 LWJGL 3.4.2+ |
 | 3 | SDL3 语义差异：float 鼠标坐标、像素坐标 vs 逻辑坐标、scancode/keycode 双体系、时间戳（SDL_GetTicks ns） | 中 | 集中在 `SDL3Input`/坐标换算层处理，单元测试对齐 libgdx 语义 |
 | 4 | libgdx `Input` 无 IME 接口 | 设计约束 | 后端扩展接口（7.3），不魔改 gdx |
 | 5 | GL 上下文属性差异（SDL_GL_SetAttribute 的 profile/版本行为） | 低 | demo 里先跑 GL33 三角形验证 |

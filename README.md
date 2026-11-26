@@ -37,9 +37,11 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 >   呈现交由 DWM），松手后由 RESIZED 同步处理（`renderOnResize`）立即精确刷新。
 >   曾尝试 wndproc 子类化（FFM 直调 user32）实现拖动中实时渲染，实测 NVIDIA 驱动的交换链不随
 >   窗口重建（仍现黑区），已回滚；代码历史可查。
-> - **稳定性修复**：LWJGL 3.4.1 绑定的 `SDL_Event.SIZEOF` 与 natives DLL 实际 union 大小存在偏差，
->   `SDL_PollEvent` 越界写导致堆损坏（0xc0000374，崩点漂移）——后端所有 SDL_Event 分配已加
->   128 字节 padding 规避。
+> - **SDL_Event 尺寸复核（2026-11-26，升 LWJGL 3.4.3 时 3.4.1 / 3.4.3 各实测一次）**：SDL 3.4 的
+>   `SDL_Event` 是自带 `Uint8 padding[128]` 的 union；绑定 `SDL_Event.SIZEOF` = 128，用哨兵法量 natives DLL
+>   的 `SDL_PollEvent` 也恰好写 128 字节——**绑定与 DLL 一致，不存在尺寸偏差**。早期 0xc0000374 堆损坏
+>   （当时归因为越界写）的真实根因未确认（可能来自 SDL 3.4.1 预发布版自身）；后端三处 SDL_Event 分配保留
+>   +128 余量，仅作防御。
 > - 光标可见性用 SDL3 真实 API（`SDL_ShowCursor`/`SDL_HideCursor` 在 SDL3 中是设置函数而非
 >   SDL2 查询语义，`SDL_CursorVisible()` 为查询），`SystemCursor.None` 完整支持；另提供
 >   `SDL3Cursor.hideCursor()/showCursor()/isCursorVisible()` 公共 API。
@@ -52,7 +54,8 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 ## 技术选型（调研结论）
 
 - **无需自行用 Java FFM 生成 SDL3 绑定**：LWJGL 3.4.0（2026-01-18）起官方自带
-  SDL 3 绑定（`org.lwjgl:lwjgl-sdl`，包 `org.lwjgl.sdl`），3.4.1 内置 SDL 3.4.1。
+  SDL 3 绑定（`org.lwjgl:lwjgl-sdl`，包 `org.lwjgl.sdl`）；当前用 **LWJGL 3.4.3**（2026-08-23），内置 SDL **3.4.14** 正式版
+  （3.4.1 内置的是 SDL 3.4.1 预发布版）。
 - LWJGL 3.4.x 在 JDK 25+ 默认启用 FFM 后端（无 JNI / sun.misc.Unsafe）。
 - libgdx 版本：1.14.2。
 - 核心动机之一：SDL3 原生提供 IME 组合输入事件（`SDL_TextEditingEvent` /
