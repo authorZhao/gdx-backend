@@ -149,6 +149,10 @@ public class SDL3Input implements Input {
                 }
                 return;
             }
+            // 新按下了一个键：上一个字符作废。它只属于刚才那个字符键的自动重复——接下来按的要是退格 / 方向键，
+            // 按住时 SDL 发来的 repeat 事件不能把上一个字符再打出来（输入法组合中按住某个键也一样）。
+            // 官方 lwjgl3 后端每次 PRESS 也是先清零，字符到了再由字符回调设回去；SDL 这边是随后的 TEXT_INPUT 设。
+            lastCharacter = 0;
             if (gdxKey != Input.Keys.UNKNOWN) {
                 pressedKeys[gdxKey] = true;
                 pressedKeyCount++;
