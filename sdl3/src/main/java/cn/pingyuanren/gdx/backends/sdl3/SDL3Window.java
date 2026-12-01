@@ -40,7 +40,8 @@ public class SDL3Window implements Disposable {
     boolean focused = false;
     boolean closeRequestedFlag = false;
     private boolean requestRendering = false;
-    private String pendingDropFile;
+    /** 一次拖放里收到的文件，等到 DROP_COMPLETE 一起交给 windowListener */
+    private final java.util.ArrayList<String> pendingDropFiles = new java.util.ArrayList<>();
 
     SDL3Window(ApplicationListener listener, Array<LifecycleListener> lifecycleListeners,
                SDL3ApplicationConfiguration config, SDL3Application application) {
@@ -58,10 +59,9 @@ public class SDL3Window implements Disposable {
         this.windowID = SDL_GetWindowID(windowHandle);
         this.input = new SDL3Input(this);
         this.graphics = new SDL3Graphics(this);
-        // 注：拖动 resize 采用与官方 GLFW 后端一致的语义：拖动中画面冻结
-        // （模态循环阻塞主循环，呈现交由 DWM），松手后由 RESIZED 同步处理
-        // （renderOnResize）立即正确刷新。曾尝试 wndproc 子类化（FFM 直调 user32）
-        // 在模态循环内实时渲染，实测 NVIDIA 驱动上交换链不随窗口重建仍现黑区，已回滚。
+        // 注：拖动 resize 默认采用与官方 GLFW 后端一致的语义：拖动中画面冻结（模态循环阻塞主循环），
+        // 松手后由 RESIZED 同步处理（renderOnResize）立即正确刷新。开着 liveResizeRendering 时拖动中
+        // 由 resize watch 出帧，见 renderFromResizeWatch。
         if (windowListener != null) {
             windowListener.created(this);
         }
@@ -184,15 +184,20 @@ public class SDL3Window implements Disposable {
 
     void handleDropEvent(SDL_Event event, boolean complete) {
         var drop = event.drop();
-        if (typeOf(event) == SDL_EVENT_DROP_FILE && drop.dataString() != null) {
-            pendingDropFile = drop.dataString();
+        int type = typeOf(event);
+        if (type == SDL_EVENT_DROP_BEGIN) {
+            // 新的一次拖放开始了，上一次没走到 COMPLETE 的残余不要带进来
+            pendingDropFiles.clear();
+        } else if (type == SDL_EVENT_DROP_FILE && drop.dataString() != null) {
+            // 一次拖放可以带好几个文件，每个一条 DROP_FILE；收齐了再一起交上去
+            pendingDropFiles.add(drop.dataString());
         }
         if (complete) {
-            final String file = pendingDropFile;
-            pendingDropFile = null;
-            if (file != null) {
+            final String[] files = pendingDropFiles.toArray(new String[0]);
+            pendingDropFiles.clear();
+            if (files.length > 0) {
                 postRunnable(() -> {
-                    if (windowListener != null) windowListener.filesDropped(new String[]{file});
+                    if (windowListener != null) windowListener.filesDropped(files);
                 });
             }
         }
@@ -238,38 +243,89 @@ public class SDL3Window implements Disposable {
         return shouldRender;
     }
 
+    /** 两帧同步出帧之间的最小间隔：拖动时缩放消息来得多密，出帧也不必超过这个频率。 */
+    private static final long RESIZE_RENDER_MIN_INTERVAL_NANOS = 8_000_000L;
+    /** 缩放停下来之后，心跳还继续补这么久的帧。 */
+    private static final long HEARTBEAT_GRACE_NANOS = 300_000_000L;
+
+    private long lastResizeRenderNanos;
+    private long lastWatchResizeNanos;
+    /** 上一次回调 listener.resize 时的尺寸；同一个尺寸不重复回调。 */
+    private boolean listenerResized;
+    private int listenerResizeWidth;
+    private int listenerResizeHeight;
+
     /**
-     * resize/expose 时的同步渲染：立即更新帧缓冲/viewport、回调 listener.resize
-     * 并渲染交换一帧。除主循环路径外，Windows 拖动 resize 的模态循环期间由
-     * SDL3Application 注册的 event watch 在事件入队栈上直接调用（主循环彼时
-     * 阻塞在 SDL_PollEvent 内部），从而做到拖动过程画面实时跟随、无黑边。
+     * 同步出一帧：更新帧缓冲信息、把新尺寸告诉 listener、渲染并交换。主循环在 RESIZED 上调它
+     * （松手之后、程序性缩放之后），开着实时出帧时 resize watch 在拖动过程中也调它
+     * （{@link #renderFromResizeWatch}）。
+     *
+     * @return 这一帧是否真的画了。离上一帧太近的那一帧不画，但新尺寸照样会告诉 listener。
      */
-    void renderOnResize() {
-        if (graphics == null || !isListenerInitialized()) return;
-        long now = System.nanoTime();
-        if (now - lastResizeRenderNanos < 8_000_000L) return; // 8ms 节流：watch 与主循环路径去重
-        lastResizeRenderNanos = now;
+    boolean renderOnResize() {
+        if (graphics == null || !isListenerInitialized()) return false;
         SDL3Window previous = application.getCurrentWindow();
         if (previous != this) makeCurrent();
         try {
             graphics.updateFramebufferInfo();
             com.badlogic.gdx.graphics.glutils.HdpiUtils.glViewport(0, 0,
                     graphics.getWidth(), graphics.getHeight());
-            listener.resize(graphics.getWidth(), graphics.getHeight());
+            boolean sizeChanged = resizeListener(graphics.getWidth(), graphics.getHeight());
+            long now = System.nanoTime();
+            if (now - lastResizeRenderNanos < RESIZE_RENDER_MIN_INTERVAL_NANOS) {
+                // 这一帧不画。尺寸要是变了，非连续渲染模式下得有人来画下一帧。
+                if (sizeChanged) requestRendering();
+                return false;
+            }
+            lastResizeRenderNanos = now;
             graphics.update();
             listener.render();
             SDL_GL_SwapWindow(getWindowHandle());
+            return true;
         } finally {
             if (previous != null && previous != this) previous.makeCurrent();
         }
     }
 
-    private long lastResizeRenderNanos;
+    /** 尺寸没变就不重复回调 listener.resize。@return 这次有没有回调 */
+    private boolean resizeListener(int width, int height) {
+        if (listenerResized && width == listenerResizeWidth && height == listenerResizeHeight) return false;
+        listener.resize(width, height);
+        // 回调要是抛了异常就不记：下一次还会用这个尺寸再通知一遍
+        listenerResized = true;
+        listenerResizeWidth = width;
+        listenerResizeHeight = height;
+        return true;
+    }
 
     /**
-     * 程序性窗口操作（全屏切换/SetWindowSize 等）期间抑制 wndproc 的同步渲染：
-     * 这些 SDL 调用的 native 栈内会同步触发 WM_SIZE → 子类 wndproc 回调，
-     * 若在其中重入 SDL 窗口函数会导致崩溃/死锁。
+     * resize watch 路径：主循环卡在 SDL 事件泵里的时候（Windows 上拖边框、拖标题栏的模态循环就发生在
+     * 那里，主循环自己出不来帧），由 {@link SDL3Application} 的事件监视器直接调进来，同步出一帧。
+     * 只在主线程上调。
+     *
+     * @param type  SDL_EVENT_WINDOW_RESIZED / SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED / SDL_EVENT_WINDOW_EXPOSED
+     * @param data1 EXPOSED 时为 1 表示 SDL 的拖动心跳：进了模态循环 SDL 就挂一个约 10ms 的定时器，
+     *               每次发一个这样的 EXPOSED，专门让应用重画
+     * @return 是否真的画了一帧
+     */
+    boolean renderFromResizeWatch(int type, int data1, int data2) {
+        if (watchSuppressed || graphics == null || !listenerInitialized || iconified) return false;
+        // 全屏窗口不是拖出来的，它的尺寸变化都发生在 SDL 自己切全屏的调用栈里，那时不能渲染
+        if (graphics.isFullscreen()) return false;
+        long now = System.nanoTime();
+        if (type == SDL_EVENT_WINDOW_EXPOSED) {
+            // 心跳只在刚缩放过的一小段时间里出帧：拖住不动、或者显卡驱动晚一拍才认到新尺寸的那一帧，靠它补上。
+            // 纯移动窗口（尺寸没变）不出帧，和不开实时出帧时一样。
+            if (data1 != 1 || now - lastWatchResizeNanos > HEARTBEAT_GRACE_NANOS) return false;
+        } else {
+            lastWatchResizeNanos = now;
+        }
+        return renderOnResize();
+    }
+
+    /**
+     * 程序性窗口操作（全屏切换 / SetWindowSize 等）期间置位：这些 SDL 调用会在自己的调用栈里同步触发
+     * 尺寸消息，那时窗口改到一半，不能在上面渲染。SDL3Graphics 在这类调用前后 set true / false。
      */
     private volatile boolean watchSuppressed;
 
@@ -290,7 +346,7 @@ public class SDL3Window implements Disposable {
     void initializeListener() {
         if (!listenerInitialized) {
             listener.create();
-            listener.resize(graphics.getWidth(), graphics.getHeight());
+            resizeListener(graphics.getWidth(), graphics.getHeight());
             listenerInitialized = true;
         }
     }

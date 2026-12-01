@@ -166,22 +166,6 @@ public class SDL3Graphics implements Graphics {
         resetDeltaTime = true;
     }
 
-    void onWindowResized() {
-        updateFramebufferInfo();
-    }
-
-    /** watch 路径（SDL 泵栈内，禁调 SDL）：直接以事件数据更新逻辑尺寸。 */
-    void onLogicalResized(int w, int h) {
-        logicalWidth = w;
-        logicalHeight = h;
-    }
-
-    /** watch 路径：直接以事件数据更新帧缓冲像素尺寸。 */
-    void onPixelResized(int w, int h) {
-        backBufferWidth = w;
-        backBufferHeight = h;
-    }
-
     // ------------------------------------------------------------------
     // GL
     // ------------------------------------------------------------------
@@ -450,8 +434,8 @@ public class SDL3Graphics implements Graphics {
                 System.err.println("setFullscreenMode failed: " + SDL3Util.getLastError());
                 return false;
             }
-            // SDL3 全屏转换为异步（SDL 内部 display 线程执行）；同步等待转换完成事件，
-            // 期间主循环不进行渲染/swap，避免与显示模式切换竞态（对齐 GLFW 同步语义）
+            // 等转换完成事件，期间不出帧（对齐 GLFW 的同步语义）。Windows 上这个事件是 SDL_SetWindowFullscreen
+            // 在调用线程上自己发的；别的一些平台才是异步的，所以这里统一等一下。
             waitForFullscreenEvent(org.lwjgl.sdl.SDLEvents.SDL_EVENT_WINDOW_ENTER_FULLSCREEN, 500);
         } finally {
             window.setWatchSuppressed(false);
@@ -503,9 +487,9 @@ public class SDL3Graphics implements Graphics {
     }
 
     /**
-     * 同步等待 SDL3 异步全屏转换完成（ENTER/LEAVE_FULLSCREEN 事件）。
-     * 期间泵并丢弃其他事件——与 GLFW 阻塞式全屏切换的用户语义一致；
-     * 转换期间渲染/窗口调用与 display 线程竞态会导致 native 崩溃。
+     * 等全屏转换完成（ENTER/LEAVE_FULLSCREEN 事件）。期间泵并丢弃其他事件——与 GLFW 阻塞式全屏切换
+     * 的用户语义一致。转换是在 SDL_SetWindowFullscreen 自己的调用栈里做的，窗口改到一半，所以前后有
+     * setWatchSuppressed 包着，resize watch 不在这段里出帧；出帧一律等这个调用返回之后。
      */
     private void waitForFullscreenEvent(int doneEventType, long timeoutMs) {
         long deadline = System.currentTimeMillis() + timeoutMs;

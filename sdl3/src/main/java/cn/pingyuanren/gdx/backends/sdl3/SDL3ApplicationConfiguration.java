@@ -63,6 +63,12 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
     boolean debug = false;
     java.io.PrintStream debugStream = System.err;
 
+    /**
+     * 拖边框调整窗口大小时实时出帧（默认关）。关着时和官方 GLFW 后端一样：拖动中画面冻结，
+     * 松手后立即刷新；开着时由 resize watch 在拖动过程中同步出帧。见 {@link #setLiveResizeRendering}。
+     */
+    boolean liveResizeRendering = false;
+
     static SDL3ApplicationConfiguration copy(SDL3ApplicationConfiguration config) {
         SDL3ApplicationConfiguration copy = new SDL3ApplicationConfiguration();
         copy.set(config);
@@ -96,6 +102,7 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
         imeUi = config.imeUi;
         debug = config.debug;
         debugStream = config.debugStream;
+        liveResizeRendering = config.liveResizeRendering;
     }
 
     /** 设置 GL 仿真层级（默认 {@link GLEmulation#GL20}）。GL30+ 使用 core profile。 */
@@ -172,5 +179,24 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
     public void enableGLDebugging(java.io.PrintStream debugStream) {
         this.debug = true;
         this.debugStream = debugStream;
+    }
+
+    /**
+     * 拖边框调整窗口大小时是否实时出帧（默认 {@code false}）。
+     *
+     * <p>关着：和官方 GLFW 后端一样，拖动中画面冻结，松手后立即刷新。<br>
+     * 开着：拖动过程中画面跟着走。做法是挂一个 SDL 事件监视器（{@code SDL_AddEventWatch}），系统消息进来、
+     * 主循环还卡在 SDL 的事件泵里的时候，直接在监视器里出一帧——拖边框的模态循环正发生在那里，
+     * 主循环自己是出不来帧的。</p>
+     *
+     * <p>系统属性 {@code -Dsdl3.liveResize=true|false} 优先于这里，用来不改代码做对比。</p>
+     */
+    public void setLiveResizeRendering(boolean enabled) {
+        this.liveResizeRendering = enabled;
+    }
+
+    /** 拖边框调整窗口大小时是否实时出帧（不含 {@code -Dsdl3.liveResize} 的覆盖）。 */
+    public boolean getLiveResizeRendering() {
+        return liveResizeRendering;
     }
 }

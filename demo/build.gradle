@@ -12,6 +12,11 @@ dependencies {
     // demo 可能直接引用 gdx API（ApplicationListener 等）
     implementation "com.badlogicgames.gdx:gdx:$gdxVersion"
 
+    // 自检直接调 SDL（主线程上调 SDL_SetWindowSize、从窗口属性里取原生句柄）；
+    // natives 由 :sdl3 的 runtimeOnly 带进来，这里只要编译期的绑定
+    implementation platform("org.lwjgl:lwjgl-bom:$lwjglVersion")
+    implementation "org.lwjgl:lwjgl-sdl"
+
     // 中文渲染（系统字体 + freetype，缺字动态加载）
     implementation "com.badlogicgames.gdx:gdx-freetype:$gdxVersion"
     implementation "com.badlogicgames.gdx:gdx-freetype-platform:$gdxVersion:natives-desktop"

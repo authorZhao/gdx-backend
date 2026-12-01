@@ -24,8 +24,11 @@ import com.badlogic.gdx.utils.ObjectMap;
 import org.lwjgl.opengl.GL;
 import org.lwjgl.sdl.SDLEvents;
 import org.lwjgl.sdl.SDL_Event;
+import org.lwjgl.sdl.SDL_EventFilterI;
 import org.lwjgl.sdl.SDLInit;
 import org.lwjgl.sdl.SDLVideo;
+import org.lwjgl.system.Callback;
+import org.lwjgl.system.MemoryUtil;
 
 import java.io.File;
 
@@ -94,6 +97,24 @@ public class SDL3Application implements Application {
     private volatile boolean running = true;
     private static org.lwjgl.system.Callback glDebugCallback;
 
+    /**
+     * resize watch 的回调（{@code SDL_AddEventWatch}）。LWJGL 3.4 里回调对象的 {@code address()} 每调一次
+     * 就新建一个 native 闭包，所以地址只取一次存下来，加、删、释放都用它；LWJGL 的闭包登记表会一直
+     * 拿着这个回调对象，不会被回收。
+     */
+    private SDL_EventFilterI resizeWatch;
+    private long resizeWatchAddress;
+    /** 构造线程 = 主循环线程 = 持有 GL 上下文的线程。resize watch 只在这条线程上出帧。 */
+    private final Thread renderThread = Thread.currentThread();
+    /** 主循环此刻是否在取事件的调用里面（那些调用会泵系统消息）。只在主线程上读写。 */
+    private boolean insideEventPump;
+    /** resize watch 正在出帧（重入保护）。只在主线程上读写。 */
+    private boolean insideResizeWatch;
+    /** resize watch 同步出的帧数。 */
+    private long liveResizeFrames;
+    /** cleanup 只收一次：主循环抛异常时，init 的 finally 和构造器的 catch 都会走到它。 */
+    private boolean cleaned;
+
     public SDL3Application(ApplicationListener listener) {
         this(listener, new SDL3ApplicationConfiguration());
     }
@@ -116,8 +137,9 @@ public class SDL3Application implements Application {
         try {
             init(listener, copied);
         } catch (Throwable t) {
-            SDLInit.SDL_Quit();
-            org.lwjgl.system.MemoryUtil.memFree(eventBuffer);
+            // init 走到自己那个 try 之前抛的（比如建窗口失败）由这里收尾；之后的它自己的 finally 已经收过了。
+            // cleanup 里有"只收一次"的保护，不会把同一块 native 内存释放两遍。
+            cleanup();
             throw t;
         }
     }
@@ -146,14 +168,13 @@ public class SDL3Application implements Application {
             glDebugCallback = org.lwjgl.opengl.GLUtil.setupDebugMessageCallback(config.debugStream);
         }
 
-        // 注：拖动 resize 的实时渲染已改为窗口 wndproc 子类化（SDL3Window.create 内，
-        // FFM 直调 user32 SetWindowLongPtrW/CallWindowProcW）。此前两版方案废弃原因：
-        // ① SDL event watch——SDL 内部 display 线程的 upcall 会崩；
-        // ② SDL 消息钩子——拖动模态循环由 Windows 自行 DispatchMessage，绕过 SDL 泵，
-        //    钩子根本不在拖动路径上（且全屏场景消息栈渲染在 NVIDIA 上崩）。
+        // 拖边框时实时出帧（可选，默认关）：SDL3ApplicationConfiguration.setLiveResizeRendering。
+        // 原先这里记着"wndproc 子类化"和 event watch / 消息钩子两条废弃理由，都不对，
+        // 现状和更正见 docs/sdl3-vs-glfw.md 第 2、5 节。
 
         SDL3Window window = createWindow(config, listener, false);
         windows.add(window);
+        installResizeWatch(config);
         try {
             loop();
             cleanupWindows();
@@ -186,7 +207,7 @@ public class SDL3Application implements Application {
             }
 
             // 排空 SDL 事件队列并按 windowID 路由
-            while (SDLEvents.SDL_PollEvent(event)) {
+            while (pollEvent()) {
                 handleEvent(event);
             }
 
@@ -237,12 +258,32 @@ public class SDL3Application implements Application {
 
             if (!haveWindowsRendered) {
                 // 非连续渲染模式下的空闲等待（事件到达前不空转）
-                if (SDLEvents.SDL_WaitEventTimeout(event, 1000 / Math.max(1, config.idleFPS))) {
+                if (waitEvent()) {
                     handleEvent(event);
                 }
             } else if (targetFramerate > 0) {
                 sync.sync(targetFramerate);
             }
+        }
+    }
+
+    /** 取下一个事件。系统消息是在这个调用里面泵的，所以 resize watch 只在这段里出帧。 */
+    private boolean pollEvent() {
+        insideEventPump = true;
+        try {
+            return SDLEvents.SDL_PollEvent(event);
+        } finally {
+            insideEventPump = false;
+        }
+    }
+
+    /** 等下一个事件（非连续渲染模式的空闲等待）。和 {@link #pollEvent} 一样，只有这段里面 resize watch 出帧。 */
+    private boolean waitEvent() {
+        insideEventPump = true;
+        try {
+            return SDLEvents.SDL_WaitEventTimeout(event, 1000 / Math.max(1, config.idleFPS));
+        } finally {
+            insideEventPump = false;
         }
     }
 
@@ -292,13 +333,96 @@ public class SDL3Application implements Application {
         return currentWindow;
     }
 
-    /** 按原生窗口句柄查找（Windows 消息钩子用）。 */
-    SDL3Window windowByHandle(long hwnd) {
-        if (hwnd == 0) return null;
+    /** 按 windowID 精确找窗口，找不到就是 null（不像 {@link #windowByID} 那样退到当前窗口）。 */
+    private SDL3Window findWindow(int windowID) {
         for (SDL3Window window : windows) {
-            if (window.getWindowHandle() == hwnd) return window;
+            if (window.getWindowID() == windowID) return window;
         }
         return null;
+    }
+
+    // ------------------------------------------------------------------
+    // resize watch：拖边框时实时出帧
+    // ------------------------------------------------------------------
+
+    /**
+     * 挂 resize watch（{@code setLiveResizeRendering(true)} 或 {@code -Dsdl3.liveResize=true}）。
+     *
+     * <p>SDL 每入队一个事件都会先调监视器，线程就是触发事件的线程。Windows 的窗口消息全是主线程在
+     * 消息泵里处理的——拖边框、拖标题栏的模态循环也发生在那里（主循环正卡着出不来），所以拖动过程中
+     * 每来一个缩放消息，监视器里就能直接出一帧。SDL 自己在头文件里也是这么写的：EXPOSED 保证在主线程
+     * 上来，就该在监视器里重画。</p>
+     */
+    private void installResizeWatch(SDL3ApplicationConfiguration config) {
+        String override = System.getProperty("sdl3.liveResize");
+        boolean enabled = override != null ? Boolean.parseBoolean(override.trim()) : config.liveResizeRendering;
+        if (!enabled) return;
+        resizeWatch = (userdata, eventPtr) -> onResizeWatch(eventPtr);
+        resizeWatchAddress = resizeWatch.address();
+        if (SDLEvents.nSDL_AddEventWatch(resizeWatchAddress, 0L)) {
+            log("SDL3Application", "resize watch 已挂上：拖边框时实时出帧");
+        } else {
+            log("SDL3Application", "SDL_AddEventWatch failed, live resize stays off: " + SDL3Util.getLastError());
+            removeResizeWatch();
+        }
+    }
+
+    /** 摘掉监视器并释放它的 native 闭包。只在主线程、主循环之外调。 */
+    private void removeResizeWatch() {
+        long address = resizeWatchAddress;
+        resizeWatchAddress = 0;
+        resizeWatch = null;
+        if (address == 0) return;
+        SDLEvents.nSDL_RemoveEventWatch(address, 0L);
+        Callback.free(address);
+    }
+
+    /**
+     * resize watch 的回调。
+     *
+     * <p>只在主循环正卡在取事件的调用里时出帧。应用自己调 SDL 改窗口（切全屏、SDL_SetWindowSize……）时
+     * 事件也是从这里进来的，但那是在那个调用的栈里推出来的，窗口改到一半，在上面渲染会崩——那种情况
+     * 交给主循环随后按老路处理。</p>
+     *
+     * <p>这里不能做的事：再推一个 SDL 事件、增删监视器。SDL 派发监视器的时候拿着一把不可重入的锁，
+     * 同线程再进一次就是死锁。</p>
+     */
+    private boolean onResizeWatch(long eventPtr) {
+        int type = MemoryUtil.memGetInt(eventPtr);   // SDL_Event 的头一个字段就是 type
+        if (type != SDL_EVENT_WINDOW_RESIZED && type != SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED
+                && type != SDL_EVENT_WINDOW_EXPOSED) {
+            return true;
+        }
+        if (!insideEventPump || insideResizeWatch || Thread.currentThread() != renderThread) return true;
+        SDL_Event view = SDL_Event.create(eventPtr);   // 只读视图，指向 SDL 栈上的事件，出了这个回调就失效
+        SDL3Window window = findWindow(view.window().windowID());
+        if (window == null) return true;
+        insideResizeWatch = true;
+        try {
+            if (window.renderFromResizeWatch(type, view.window().data1(), view.window().data2())) {
+                liveResizeFrames++;
+            }
+        } catch (Throwable t) {
+            // 不能让它穿过回调边界：这是从 SDL 的栈上进来的
+            log("SDL3Application", "live resize: 出帧时出错", t);
+        } finally {
+            insideResizeWatch = false;
+        }
+        return true;
+    }
+
+    /**
+     * 主循环此刻是否在 SDL 的事件泵里（{@code SDL_PollEvent} / {@code SDL_WaitEventTimeout} 内部）。
+     * 应用的 {@code render} / {@code resize} 里看到它是 {@code true}，就说明这一帧是 resize watch 在
+     * 拖动过程中同步出的。
+     */
+    public boolean isInsideEventPump() {
+        return insideEventPump;
+    }
+
+    /** resize watch 同步出的帧数（主循环卡在事件泵里时出的那些帧）。没开实时出帧时恒为 0。 */
+    public long getLiveResizeFrames() {
+        return liveResizeFrames;
     }
 
     protected void cleanupWindows() {
@@ -315,6 +439,9 @@ public class SDL3Application implements Application {
     }
 
     protected void cleanup() {
+        if (cleaned) return;   // 主循环抛异常时这里会被走到两次，SDL_Quit 和释放事件缓冲只能做一遍
+        cleaned = true;
+        removeResizeWatch();
         audio.dispose();
         if (glDebugCallback != null) {
             glDebugCallback.free();

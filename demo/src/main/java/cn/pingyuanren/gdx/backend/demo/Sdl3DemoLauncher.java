@@ -66,6 +66,7 @@ public class Sdl3DemoLauncher extends ApplicationAdapter implements InputProcess
         config.setVSyncEnabled(true);
         config.setAutoIconify(false);
         config.setForegroundFPS(60);
+        config.setLiveResizeRendering(true);
         // GL 版本协商测试：-Dsdl3.gl=30/31/32 切换 GL core 上下文
         String gl = System.getProperty("sdl3.gl", "20");
         switch (gl) {

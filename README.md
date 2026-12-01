@@ -22,9 +22,10 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 - **生命周期**：pauseWhenMinimized/pauseWhenLostFocus、resetDeltaTime、idleFPS
 - **IME 扩展**（SDL3 独有优势）：`SDL3Input.Sdl3TextInputDelegate`（组合输入事件上抛）、`setTextInputRectangle` 候选窗跟随
 - **文件对话框（SDL 3.2+ 原生）**：`Sdl3FileDialog`（open/save/pickFolder，异步回调转同步阻塞语义），可替代 lwjgl-nfd
-- **文件拖放**：`SDL3WindowListener.filesDropped(String[])` 原生事件（无需 GLFW 版的 render 钩子 hack）
+- **文件拖放**：`SDL3WindowListener.filesDropped(String[])` 原生事件（无需 GLFW 版的 render 钩子 hack）；
+  一次拖进来的几个文件一起给出（0.2.0 起，以前只给最后一个）
 - **零 GLFW 拷贝复用**：官方后端的 GL20-32 转发、Files/Net/Preferences、OpenAL 音频栈（jlayer/jorbis 解码）已源码级拷贝（文件头标注 `COPIED VERBATIM`），不依赖官方后端 jar
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.1.0-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.0-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 
@@ -33,10 +34,11 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 - GL debug（`enableGLDebugging`）、GL30+ FORWARD_COMPATIBLE、`HdpiUtils.glViewport` resize、
   F1-F24/锁键/小键盘边角键映射均已对齐官方
 
-> - **拖动 resize 语义**：与官方 GLFW 后端一致——拖动中画面冻结（Windows 模态循环阻塞主循环，
->   呈现交由 DWM），松手后由 RESIZED 同步处理（`renderOnResize`）立即精确刷新。
->   曾尝试 wndproc 子类化（FFM 直调 user32）实现拖动中实时渲染，实测 NVIDIA 驱动的交换链不随
->   窗口重建（仍现黑区），已回滚；代码历史可查。
+> - **拖动 resize 语义**：默认与官方 GLFW 后端一致——拖动中画面冻结（Windows 模态循环阻塞主循环），
+>   松手后由 RESIZED 同步处理（`renderOnResize`）立即精确刷新。打开 `setLiveResizeRendering(true)`
+>   后拖动过程中画面实时跟随，见下面"拖边框时实时出帧"。
+>   以前这里记的"wndproc 子类化（FFM 直调 user32）"并不在代码里；event watch / 消息钩子两条废弃
+>   理由也不成立，更正见 [docs/sdl3-vs-glfw.md](docs/sdl3-vs-glfw.md) 第 2、5 节。
 > - **SDL_Event 尺寸复核（2026-11-26，升 LWJGL 3.4.3 时 3.4.1 / 3.4.3 各实测一次）**：SDL 3.4 的
 >   `SDL_Event` 是自带 `Uint8 padding[128]` 的 union；绑定 `SDL_Event.SIZEOF` = 128，用哨兵法量 natives DLL
 >   的 `SDL_PollEvent` 也恰好写 128 字节——**绑定与 DLL 一致，不存在尺寸偏差**。早期 0xc0000374 堆损坏
@@ -46,10 +48,36 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 >   SDL2 查询语义，`SDL_CursorVisible()` 为查询），`SystemCursor.None` 完整支持；另提供
 >   `SDL3Cursor.hideCursor()/showCursor()/isCursorVisible()` 公共 API。
 > - `autoIconify` 已模拟（FOCUS_LOST + 全屏 → 自动最小化，对齐 `GLFW_AUTO_ICONIFY`）。
-> - **resize 体验反超官方**：RESIZED 事件同步处理（立即更新帧缓冲/viewport + 渲染一帧），
->   拖动调整窗口时内容实时跟随、无黑边；官方 GLFW 后端拖动 resize 时画面冻结到松手。
+> - **resize 刷新**：RESIZED 事件同步处理（立即更新帧缓冲/viewport + 渲染一帧），松手即刷新；
+>   开着实时出帧时拖动过程中也跟随。官方 GLFW 后端拖动 resize 时画面冻结到松手。
+> - **主循环里没接住的异常**会原样抛回 `SDL3Application` 的调用方（0.2.0 起；以前清理做两遍、
+>   同一块 native 内存释放两次，进程无声地死掉，看不到异常栈）。
 > - 若遇到 LWJGL 绑定缺失的 SDL 函数，可用 Java 25 FFM 直调
 >   （`SDL.getLibrary().getFunctionAddress` + Linker；JVM 需 `--enable-native-access`）。
+
+## 拖边框时实时出帧（可选，0.2.0 起）
+
+```java
+config.setLiveResizeRendering(true);   // 或者启动参数 -Dsdl3.liveResize=true（它优先于配置）
+```
+
+- **做法**：`SDL_AddEventWatch` 挂一个事件监视器。Windows 上窗口消息全是主线程在 SDL 的事件泵里处理的，
+  拖边框的模态循环也发生在那里（主循环卡在 `SDL_PollEvent` 里出不来），所以缩放消息一到，监视器里
+  直接出一帧。SDL 的头文件写明 EXPOSED 保证在主线程上来、就该在监视器里重画；进了模态循环 SDL 还会
+  每约 10ms 发一个 `data1=1` 的 EXPOSED 当心跳。
+- **只在这几种情况下出帧**：主线程上、主循环正在取事件的调用里、事件是 RESIZED / PIXEL_SIZE_CHANGED /
+  心跳 EXPOSED、窗口不是全屏、没在程序性改窗口（`setWatchSuppressed`）。应用自己调 SDL 改窗口时事件
+  也经过监视器，但那时不出帧，照旧由主循环随后处理。
+- **拖住不动、只移动窗口**：尺寸没变就不出帧；缩放停下来 300ms 之后心跳也不再出帧。
+- **应用要守的一条**：开着它时 `resize` / `render` 会在拖动过程中被调，里面不要改窗口状态（切全屏、
+  `SDL_SetWindowSize`、最大化……）、不要推 SDL 事件——SDL 派发监视器时拿着一把不可重入的锁，同线程
+  再进一次就是死锁。这一帧里应用抛的异常只打日志，不带崩进程。
+- **看它开没开**：启动日志里有一行 `resize watch 已挂上`；`SDL3Application.getLiveResizeFrames()` 是
+  它到目前为止出的帧数。
+- **自检**：`./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.LiveResizeSelfCheck`
+  （隐藏窗口，只在 Windows 上跑，53 项）。它用另一条线程调 `SetWindowPos` 造缩放消息，把"主循环卡在
+  事件泵里的时候缩放"这条路原样走一遍，顺带验开关、系统属性覆盖、异常处理和收尾。真拖起来黑不黑它
+  造不出来，得人拖。
 
 ## 技术选型（调研结论）
 
@@ -71,6 +99,8 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 ./gradlew :demo:run                            # 交互 demo（ESC 退出，F11 全屏，N 开第二窗口，C 切非连续渲染）
 ./gradlew :demo:run -Dsdl3.gl=32               # GL32 core 上下文模式
 ./gradlew :demo:run -Dsdl3.autoExitSeconds=5   # 无头冒烟：5 秒自动退出
+./gradlew :demo:run -Dsdl3.liveResize=false    # 关掉"拖边框时实时出帧"做对比（demo 里默认是开的）
+./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.LiveResizeSelfCheck   # 实时出帧的无头自检（53 项）
 ```
 
 要求 JDK 25+（与 bs-ui 桌面模块一致）。
