@@ -27,7 +27,10 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
   文件的绝对路径时也当文件（0.2.1 起：SDL 3.4 在 Windows 上收拖放时先取文本后取文件，IDEA 的项目树这类
   两种格式都给的来源，发来的是文本那种）
 - **零 GLFW 拷贝复用**：官方后端的 GL20-32 转发、Files/Net/Preferences、OpenAL 音频栈（jlayer/jorbis 解码）已源码级拷贝（文件头标注 `COPIED VERBATIM`），不依赖官方后端 jar
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.1-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **鼠标键**：SDL 的键号（左=1 中=2 右=3）换成 libGDX 的 `Input.Buttons`（LEFT=0 RIGHT=1 MIDDLE=2）——**顺序不一样，得换算**。
+  0.2.2 起才换算对：以前直接减一，真右键到了应用那儿成了 MIDDLE、中键成了 RIGHT（`isButtonPressed` 查的掩码位同样错位）。
+  gdx-md 做右键菜单，真窗口里按右键没反应，查出来是这个。自检 `MouseButtonSelfCheck` 17 项盯着
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.2-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 
@@ -103,6 +106,7 @@ config.setLiveResizeRendering(true);   // 或者启动参数 -Dsdl3.liveResize=t
 ./gradlew :demo:run -Dsdl3.autoExitSeconds=5   # 无头冒烟：5 秒自动退出
 ./gradlew :demo:run -Dsdl3.liveResize=false    # 关掉"拖边框时实时出帧"做对比（demo 里默认是开的）
 ./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.LiveResizeSelfCheck   # 实时出帧的无头自检（53 项）
+./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.MouseButtonSelfCheck  # 鼠标键映射的无头自检（17 项）：往 SDL 队列里塞五个键的按下 / 松开
 ```
 
 要求 JDK 25+（与 bs-ui 桌面模块一致）。

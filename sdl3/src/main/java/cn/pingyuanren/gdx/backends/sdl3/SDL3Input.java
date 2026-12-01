@@ -218,10 +218,39 @@ public class SDL3Input implements Input {
         }
     }
 
-    private int toGdxButton(int sdlButton) {
-        // SDL: 1=LEFT 2=MIDDLE 3=RIGHT 4=X1 5=X2；gdx: 0=LEFT 1=MIDDLE 2=RIGHT 3=BACK 4=FORWARD
-        if (sdlButton < 1 || sdlButton > 5) return -1;
-        return sdlButton - 1;
+    /**
+     * SDL 的鼠标键编号 → libGDX 的 {@link Input.Buttons}。<b>两边的顺序不一样</b>：SDL 是 左=1 中=2 右=3 X1=4 X2=5，
+     * libGDX 是 LEFT=0 RIGHT=1 MIDDLE=2 BACK=3 FORWARD=4。
+     * 以前是直接减一（注释里把 libGDX 的顺序记成了"左 中 右"），真右键到了应用那儿成了 MIDDLE、中键成了 RIGHT——
+     * gdx-md 的右键菜单在真窗口里按了没反应，就是这个（{@code MouseButtonSelfCheck} 盯着）。
+     *
+     * @return 不认识的键是 -1
+     */
+    private static int toGdxButton(int sdlButton) {
+        return switch (sdlButton) {
+            case 1 -> Input.Buttons.LEFT;
+            case 2 -> Input.Buttons.MIDDLE;
+            case 3 -> Input.Buttons.RIGHT;
+            case 4 -> Input.Buttons.BACK;
+            case 5 -> Input.Buttons.FORWARD;
+            default -> -1;
+        };
+    }
+
+    /**
+     * 反过来：libGDX 的键 → SDL 鼠标状态掩码里对应的那一位（{@code SDL_BUTTON_MASK(n) = 1 << (n - 1)}：左=1、中=2、右=4、X1=8、X2=16）。
+     *
+     * @return 不认识的键是 0（哪一位都不对，{@link #isButtonPressed} 就是 false）
+     */
+    private static int toSdlMask(int gdxButton) {
+        return switch (gdxButton) {
+            case Input.Buttons.LEFT -> 1 << 0;
+            case Input.Buttons.RIGHT -> 1 << 2;
+            case Input.Buttons.MIDDLE -> 1 << 1;
+            case Input.Buttons.BACK -> 1 << 3;
+            case Input.Buttons.FORWARD -> 1 << 4;
+            default -> 0;
+        };
     }
 
     // ------------------------------------------------------------------
@@ -372,7 +401,7 @@ public class SDL3Input implements Input {
             var x = stack.mallocFloat(1);
             var y = stack.mallocFloat(1);
             int mask = SDLMouse.SDL_GetMouseState(x, y);
-            return (mask & (1 << button)) != 0;
+            return (mask & toSdlMask(button)) != 0;
         }
     }
 
