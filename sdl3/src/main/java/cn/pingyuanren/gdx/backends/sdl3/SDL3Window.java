@@ -185,12 +185,20 @@ public class SDL3Window implements Disposable {
     void handleDropEvent(SDL_Event event, boolean complete) {
         var drop = event.drop();
         int type = typeOf(event);
+        String data = (type == SDL_EVENT_DROP_FILE || type == SDL_EVENT_DROP_TEXT) ? drop.dataString() : null;
         if (type == SDL_EVENT_DROP_BEGIN) {
             // 新的一次拖放开始了，上一次没走到 COMPLETE 的残余不要带进来
             pendingDropFiles.clear();
-        } else if (type == SDL_EVENT_DROP_FILE && drop.dataString() != null) {
+        } else if (type == SDL_EVENT_DROP_FILE && data != null) {
             // 一次拖放可以带好几个文件，每个一条 DROP_FILE；收齐了再一起交上去
-            pendingDropFiles.add(drop.dataString());
+            pendingDropFiles.add(data);
+        } else if (type == SDL_EVENT_DROP_TEXT) {
+            // SDL 3.4 在 Windows 上收拖放时先取"文本"后取"文件"：拖放源两种格式都给的时候（IDEA 的项目树这类），
+            // 发来的是 DROP_TEXT 而不是 DROP_FILE，内容是那个文件的路径。指向一个存在的本地文件就当文件收下。
+            String file = localFileOf(data);
+            if (file != null) {
+                pendingDropFiles.add(file);
+            }
         }
         if (complete) {
             final String[] files = pendingDropFiles.toArray(new String[0]);
@@ -201,6 +209,29 @@ public class SDL3Window implements Disposable {
                 });
             }
         }
+    }
+
+    /**
+     * 一段拖进来的文本要是指的是一个存在的本地文件，返回它的路径；否则 null。
+     * 只认绝对路径（或者 {@code file:///} 开头的地址）：不带目录的文件名是碰巧和工作目录里的某个文件同名还是怎么回事，说不清。
+     */
+    private static String localFileOf(String text) {
+        if (text == null) {
+            return null;
+        }
+        String path = text.trim();
+        if (path.isEmpty()) {
+            return null;
+        }
+        if (path.regionMatches(true, 0, "file:", 0, 5)) {
+            try {
+                path = new java.io.File(new java.net.URI(path)).getAbsolutePath();   // 地址里的 %20 之类顺带解掉
+            } catch (java.net.URISyntaxException | IllegalArgumentException e) {
+                return null;
+            }
+        }
+        java.io.File file = new java.io.File(path);
+        return file.isAbsolute() && file.isFile() ? path : null;
     }
 
     private int typeOf(SDL_Event event) {

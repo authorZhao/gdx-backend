@@ -23,9 +23,11 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 - **IME 扩展**（SDL3 独有优势）：`SDL3Input.Sdl3TextInputDelegate`（组合输入事件上抛）、`setTextInputRectangle` 候选窗跟随
 - **文件对话框（SDL 3.2+ 原生）**：`Sdl3FileDialog`（open/save/pickFolder，异步回调转同步阻塞语义），可替代 lwjgl-nfd
 - **文件拖放**：`SDL3WindowListener.filesDropped(String[])` 原生事件（无需 GLFW 版的 render 钩子 hack）；
-  一次拖进来的几个文件一起给出（0.2.0 起，以前只给最后一个）
+  一次拖进来的几个文件一起给出（0.2.0 起，以前只给最后一个）。拖放源给的格式是"文本"、内容是一个存在的本地
+  文件的绝对路径时也当文件（0.2.1 起：SDL 3.4 在 Windows 上收拖放时先取文本后取文件，IDEA 的项目树这类
+  两种格式都给的来源，发来的是文本那种）
 - **零 GLFW 拷贝复用**：官方后端的 GL20-32 转发、Files/Net/Preferences、OpenAL 音频栈（jlayer/jorbis 解码）已源码级拷贝（文件头标注 `COPIED VERBATIM`），不依赖官方后端 jar
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.0-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.1-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 
