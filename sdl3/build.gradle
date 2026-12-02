@@ -11,6 +11,42 @@ publishing {
     }
 }
 
+// ============================================================================
+// AWT / Swing 不许进这个库：进了 native-image 打的包，exe 目录里就跟着来 awt.dll、jawt.dll、javaaccessbridge.dll，
+// 还有一整串 java.desktop 的类。2026-12-02 查出来是两处（都是 libGDX 官方 lwjgl3 后端原样搬过来的）：
+// Lwjgl3Net.openURI 用了 java.awt.Desktop、SDL3Input.getTextInput 用了 Swing 的输入框。
+// 查的是编译出来的 class 文件（常量池里的类名），所以全限定名写法、不经过 import 的也跑不掉。
+//   ./gradlew :sdl3:noDesktopCheck        发到 mavenLocal 之前自动跑（publishToMavenLocal 依赖它）
+// 不算的：javax.sound.sampled（JavaSoundAudioRecorder，从官方后端原样拷来的）也在 java.desktop 模块里，
+// 但它是 Java Sound，不带 awt.dll；用这个后端的应用不录音就走不到它。
+// ============================================================================
+def desktopPackages = ['java/awt/', 'javax/swing/', 'java/applet/', 'java/beans/', 'javax/accessibility/']
+
+tasks.register('noDesktopCheck') {
+    group = 'verification'
+    description = 'sdl3 编译出来的 class 里不许有 AWT / Swing（否则会跟着进 native-image 的 exe）'
+    inputs.files(sourceSets.main.output.classesDirs)
+    dependsOn tasks.named('classes')
+    doLast {
+        def offenders = []
+        sourceSets.main.output.classesDirs.each { dir ->
+            fileTree(dir: dir, includes: ['**/*.class']).each { f ->
+                // 常量池里的类名是改过的 UTF-8，ASCII 就是一个字节：按 ISO-8859-1 读成串直接找
+                def text = new String(f.bytes, java.nio.charset.StandardCharsets.ISO_8859_1)
+                def hit = desktopPackages.find { text.indexOf(it) >= 0 }
+                if (hit != null) offenders.add("${f.name}（${dir.name}）引用了 ${hit}")
+            }
+        }
+        if (!offenders.isEmpty()) {
+            throw new GradleException("AWT / Swing 进了 sdl3 的 class，会跟着进 native-image 的 exe：\n  " + offenders.join('\n  '))
+        }
+        println 'noDesktopCheck：sdl3 的 class 里没有 AWT / Swing'
+    }
+}
+
+tasks.named('check') { dependsOn tasks.named('noDesktopCheck') }
+tasks.matching { it.name == 'publishToMavenLocal' }.configureEach { dependsOn tasks.named('noDesktopCheck') }
+
 dependencies {
     // libgdx 核心（Application/Input/Graphics 等接口）
     api "com.badlogicgames.gdx:gdx:$gdxVersion"
