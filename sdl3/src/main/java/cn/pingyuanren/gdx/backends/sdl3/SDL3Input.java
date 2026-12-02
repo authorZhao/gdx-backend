@@ -1,5 +1,6 @@
 package cn.pingyuanren.gdx.backends.sdl3;
 
+import com.badlogic.gdx.Gdx;
 import com.badlogic.gdx.Input;
 import com.badlogic.gdx.InputEventQueue;
 import com.badlogic.gdx.InputProcessor;
@@ -14,9 +15,6 @@ import org.lwjgl.sdl.SDLScancode;
 
 import java.util.HashMap;
 import java.util.Map;
-
-import javax.swing.JOptionPane;
-import javax.swing.SwingUtilities;
 
 import static org.lwjgl.sdl.SDLEvents.*;
 import static org.lwjgl.sdl.SDLScancode.*;
@@ -438,15 +436,34 @@ public class SDL3Input implements Input {
         getTextInput(listener, title, text, hint, OnscreenKeyboardType.Default);
     }
 
+    /**
+     * 这个后端<b>没有</b>"弹一个框输文字"。官方 lwjgl3 后端在这儿弹 Swing 的输入框——AWT / Swing 会整个进
+     * native-image 打的包（exe 目录里跟着来 awt.dll、jawt.dll，还有一串 java.desktop 的类），所以去掉了
+     * （{@code sdl3 的 noDesktopCheck} 盯着）。文字输入走 SDL 的 TEXT_INPUT 事件、一直是开着的（见
+     * {@link #windowHandleChanged}）；要"单行输入框"的应用自己画。
+     * <p>
+     * 按 libGDX 的约定，listener 是在渲染线程上调的、不当场调：这儿挪到下一帧，回调的是"取消了"。
+     */
     @Override
     public void getTextInput(final TextInputListener listener, String title, String text, String hint,
                              OnscreenKeyboardType keyboardType) {
-        SwingUtilities.invokeLater(() -> {
-            String result = JOptionPane.showInputDialog(null, title, text);
-            if (result != null) listener.input(result);
-            else listener.canceled();
-        });
+        if (!warnedNoDialog) {
+            warnedNoDialog = true;
+            if (Gdx.app != null) {
+                Gdx.app.log("SDL3Input", "getTextInput：这个后端没有文字输入框（为了不让 AWT / Swing 进 native-image 的包），按「取消」回调。标题「"
+                        + title + "」");
+            }
+        }
+        if (Gdx.app != null) {
+            // 走应用那一层的队列：排着它会把空闲着的主循环叫醒；窗口自己的队列要等下一个事件才动
+            Gdx.app.postRunnable(listener::canceled);
+        } else {
+            listener.canceled();
+        }
     }
+
+    /** "没有文字输入框"这件事只说一遍（调用方多半不会调它；真调了，日志里能查到为什么没反应）。 */
+    private boolean warnedNoDialog;
 
     @Override
     public void setOnscreenKeyboardVisible(boolean visible) {
