@@ -16,7 +16,8 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 - **多窗口**：`newWindow(listener, config)`、每窗口独立 Graphics/Input/runnables、GL 上下文共享、事件按 windowID 路由、`makeCurrent` 切换 Gdx 静态
 - **WindowListener 全回调**：created/iconified/maximized/focusGained/focusLost/closeRequested（可取消关闭）/filesDropped（拖放）/refreshRequested
 - **输入层官方语义**：`InputEventQueue` 队列分发、key repeat、`isKeyPressed(ANY_KEY)`/justPressed、HdpiMode.Pixels 坐标缩放、catchKey
-- **窗口属性全集**：icon、位置、最小/最大尺寸限制、maximize/minimize/restore/focus/visible、透明帧缓冲、`fullscreenMode`/桌面全屏、title、vsync（per-context）
+- **窗口属性全集**：icon、位置、最小/最大尺寸限制、maximize/minimize/restore/focus/visible、透明帧缓冲、`fullscreenMode`/桌面全屏、title、vsync（per-context）、
+  置顶（`setAlwaysOnTop` / `isAlwaysOnTop`，0.2.4 起）、系统外观（`getSystemTheme`，0.2.4 起）
 - **GL 版本协商**：GLEmulation GL20（最高兼容，实测 GL 4.6）/GL30/31/32（core profile，实测 3.2 core）、MSAA/深度模板位深、双清屏初始背景色、seamless cubemap 自动启用
 - **非连续渲染**：`setContinuousRendering(false)` + `requestRendering()`，空闲用 `SDL_WaitEventTimeout` 等待（不空转）
 - **生命周期**：pauseWhenMinimized/pauseWhenLostFocus、resetDeltaTime、idleFPS
@@ -45,7 +46,30 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
     不带 `awt.dll`；不录音就走不到它。
   - 自检 `DesktopFreeSelfCheck` 13 项：坏地址返回 false 不抛异常、`getTextInput` 的回调（不当场调、在渲染线程上、
     是"取消"）。真打开一个地址默认不跑（会动浏览器），设环境变量 `SDL3_PROBE_OPEN_URL=地址` 才跑。
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.3-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **窗口置顶、系统外观（0.2.4 起）**：给 gdx-md 做视图菜单加的，都在 `SDL3Graphics` 上（底下是 `SDL3Window` 的同名方法）：
+  - `setAlwaysOnTop(boolean)` / `isAlwaysOnTop()`：`SDL_SetWindowAlwaysOnTop`、窗口标志 `SDL_WINDOW_ALWAYS_ON_TOP`。
+    以前只有创建窗口时的标志位（而且配置里没接出来），运行中切不了。
+  - `getSystemTheme()`：`SDL_GetSystemTheme`，原样给 SDL 的值——0 = 认不出来，1 = 浅色，2 = 深色。系统切了外观 SDL 会发
+    `SDL_EVENT_SYSTEM_THEME_CHANGED`，这个后端没往外转，要跟着变的应用隔一阵问一次就行。
+  - 两条都是新的原生下调，拿 native-image 打包的应用要在元数据里登记签名：`(jlong, jboolean)->void`、`()->jint`。
+- **已知问题：切全屏后黑一阵（主屏 4K 120Hz 上才明显；排查过，没修，为它加的改动都回退了）**：
+  gdx-md 按 F11 进全屏，用户主屏（4K 120Hz）黑 300 毫秒上下，出全屏再黑一两回；同一台机器的副屏（4K 60Hz）和另一台 60Hz 的机器上
+  只是换帧卡 45～66 毫秒，看不太出来。2026-12-03 量到的：
+  - 后端这一下没问题：`SDL_SetWindowFullscreen` 加等"进 / 出全屏"事件一共 2～18 毫秒（出全屏最多 66 毫秒），回来时窗口已经是
+    3840x2160，等的时候丢掉的尺寸消息 0 条。
+  - 卡的是**之后第一次换帧（SwapBuffers）**：主屏上 300～350 毫秒；出全屏 230～290 毫秒，之后约 300 毫秒主线程还会被按住一次
+    （有时在换帧里，有时在取事件的系统消息里）。画帧本身只要几毫秒。
+  - 不是垂直同步：切之前把垂直同步关掉照样卡。把限帧从 60 调到 120，也没用（用户试的）。
+  - 不是"窗口变大"：带边框的窗口拉到 3600x2000 不卡（帧间隔最长 17 毫秒）。
+  - 是 **SDL 的全屏状态**带来的：不举 SDL 的全屏旗子、自己去掉边框把窗口铺满显示器（正好铺满、或者每边多 1 像素）就不卡
+    （最长 18 毫秒）——不过这两项量的时候窗口有几秒没焦点，对照不算干净。
+  用户查到这是 SDL3 + OpenGL 的已知问题。下一步：用户打算在"双屏都是 60Hz、1080p"的环境上再试一遍。
+  完整的记录在 gdx-md 的 `docs/fullscreen-blackscreen-2026-12-03.md`。
+  - **0.2.5～0.2.8 是这一晚的实验版**（切完同步交尺寸、计时日志、记帧、暂时关垂直同步、两种手动铺满），都没解决问题，
+    **0.2.9 里全部回退了**：三个切全屏 / 改窗口大小的方法和提交 `84e1480` 里的一模一样。0.2.9 的代码和 0.2.4 只差版本号。
+  - 顺带发现、没修的老毛病：窗口本来就不是全屏的时候调 `setWindowedMode`，会干等"出全屏"事件等满 500 毫秒
+    （那个事件根本不会来）。gdx-md 平时不走这条路（只有出图工具走），所以没动。要修的话：调之前先看窗口标志里有没有全屏，没有就不等。
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.9-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 

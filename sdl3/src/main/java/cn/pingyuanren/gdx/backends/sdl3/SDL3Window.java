@@ -537,6 +537,16 @@ public class SDL3Window implements Disposable {
         SDL_SetWindowTitle(getWindowHandle(), title);
     }
 
+    /** 置顶 / 取消置顶：压在别的窗口上面（{@code SDL_SetWindowAlwaysOnTop}）。 */
+    public void setAlwaysOnTop(boolean onTop) {
+        SDL_SetWindowAlwaysOnTop(getWindowHandle(), onTop);
+    }
+
+    /** 现在是不是置顶（窗口标志 {@code SDL_WINDOW_ALWAYS_ON_TOP}）。 */
+    public boolean isAlwaysOnTop() {
+        return (SDL_GetWindowFlags(getWindowHandle()) & SDL_WINDOW_ALWAYS_ON_TOP) != 0;
+    }
+
     /** 设置窗口最小/最大尺寸限制（-1 不限制；全屏或不可调整大小时无效）。 */
     public void setSizeLimits(int minWidth, int minHeight, int maxWidth, int maxHeight) {
         if (minWidth > -1) SDL_SetWindowMinimumSize(getWindowHandle(), minWidth, minHeight > -1 ? minHeight : minWidth);

@@ -527,6 +527,25 @@ public class SDL3Graphics implements Graphics {
         window.setTitle(title);
     }
 
+    /** 窗口置顶 / 取消置顶：压在别的窗口上面。 */
+    public void setAlwaysOnTop(boolean onTop) {
+        window.setAlwaysOnTop(onTop);
+    }
+
+    /** 现在是不是置顶。 */
+    public boolean isAlwaysOnTop() {
+        return window.isAlwaysOnTop();
+    }
+
+    /**
+     * 系统现在的外观是深色还是浅色（{@code SDL_GetSystemTheme}）：0 = 认不出来，1 = 浅色，2 = 深色
+     * （SDL_system_theme.h 的 SDL_SYSTEM_THEME_UNKNOWN / LIGHT / DARK）。Windows 的"选择模式"、macOS 的"外观"。
+     * 系统切了以后 SDL 会发 {@code SDL_EVENT_SYSTEM_THEME_CHANGED}；要跟着变，隔一阵问一次就行。
+     */
+    public int getSystemTheme() {
+        return SDL_GetSystemTheme();
+    }
+
     @Override
     public void setUndecorated(boolean undecorated) {
         SDL_SetWindowBordered(window.getWindowHandle(), !undecorated);
