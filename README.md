@@ -30,7 +30,22 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 - **鼠标键**：SDL 的键号（左=1 中=2 右=3）换成 libGDX 的 `Input.Buttons`（LEFT=0 RIGHT=1 MIDDLE=2）——**顺序不一样，得换算**。
   0.2.2 起才换算对：以前直接减一，真右键到了应用那儿成了 MIDDLE、中键成了 RIGHT（`isButtonPressed` 查的掩码位同样错位）。
   gdx-md 做右键菜单，真窗口里按右键没反应，查出来是这个。自检 `MouseButtonSelfCheck` 17 项盯着
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.2-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **不依赖 AWT / Swing（0.2.3 起）**：拿 native-image 打包的应用，exe 目录里跟着来了 `awt.dll`、`jawt.dll`、
+  `javaaccessbridge.dll` 和一串 `java.desktop` 的类——gdx-md 的构建报告里查出来是后端两处带进来的（都是官方
+  lwjgl3 后端原样搬过来的）：
+  - `Gdx.net.openURI`（`Lwjgl3Net`）：Windows / mac 上走的是 `java.awt.Desktop` → 换成 **`SDL_OpenURL`**。
+    写坏的地址（空的、带空格的）照样先挡掉、返回 false，不交给系统（Windows 拿坏地址去开会弹"你要如何打开这个东西"）。
+    native-image 的元数据要有的下调签名是 `(jlong)->jboolean`。
+  - `Gdx.input.getTextInput`（`SDL3Input`）：原来弹 Swing 的 `JOptionPane` → 去掉了。**这个后端没有"输文字的框"**，
+    按 libGDX 的约定在渲染线程上回调"取消了"（下一帧）；第一次调会在日志里说一声。文字输入本来就走 SDL 的
+    TEXT_INPUT 事件（一直开着），要单行输入框的应用自己画。
+  - `./gradlew :sdl3:noDesktopCheck`：扫编译出来的 class 文件，有 `java.awt` / `javax.swing` 这些就直接失败；
+    `publishToMavenLocal` 和 `check` 都依赖它，带 AWT 的包发不出去。
+    不算的：`javax.sound.sampled`（`JavaSoundAudioRecorder`，官方的）也在 `java.desktop` 模块里，但它是 Java Sound，
+    不带 `awt.dll`；不录音就走不到它。
+  - 自检 `DesktopFreeSelfCheck` 13 项：坏地址返回 false 不抛异常、`getTextInput` 的回调（不当场调、在渲染线程上、
+    是"取消"）。真打开一个地址默认不跑（会动浏览器），设环境变量 `SDL3_PROBE_OPEN_URL=地址` 才跑。
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.3-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 
@@ -107,6 +122,8 @@ config.setLiveResizeRendering(true);   // 或者启动参数 -Dsdl3.liveResize=t
 ./gradlew :demo:run -Dsdl3.liveResize=false    # 关掉"拖边框时实时出帧"做对比（demo 里默认是开的）
 ./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.LiveResizeSelfCheck   # 实时出帧的无头自检（53 项）
 ./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.MouseButtonSelfCheck  # 鼠标键映射的无头自检（17 项）：往 SDL 队列里塞五个键的按下 / 松开
+./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.DesktopFreeSelfCheck  # openURI / getTextInput 的无头自检（13 项）；真打开地址要设环境变量 SDL3_PROBE_OPEN_URL
+./gradlew :sdl3:noDesktopCheck           # class 里不许有 AWT / Swing（发到 mavenLocal 之前自动跑）
 ```
 
 要求 JDK 25+（与 bs-ui 桌面模块一致）。
