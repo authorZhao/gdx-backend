@@ -3,6 +3,9 @@ package cn.pingyuanren.gdx.backends.sdl3;
 import com.badlogic.gdx.utils.Clipboard;
 import org.lwjgl.sdl.SDLClipboard;
 
+import java.nio.ByteBuffer;
+
+import static org.lwjgl.system.MemoryUtil.memFree;
 import static org.lwjgl.system.MemoryUtil.memUTF8;
 import static org.lwjgl.sdl.SDLStdinc.nSDL_free;
 
@@ -31,8 +34,16 @@ public class SDL3Clipboard implements Clipboard {
     @Override
     public void setContents(String content) {
         if (content == null) content = "";
-        if (!SDLClipboard.SDL_SetClipboardText(content)) {
-            throw new IllegalStateException("SDL_SetClipboardText failed: " + SDL3Util.getLastError());
+        // 别走 SDL_SetClipboardText(CharSequence)：LWJGL 3.4 的那个重载把 UTF-8 编在它自己的线程栈上
+        // （MemoryStack，默认 64 KB），字一多就 OutOfMemoryError("Out of stack space")——复制一篇长文章是悄悄失败的
+        // （gdx-md 2026-12-06 报的，25 万字符）。这里编在栈外，调完就放：SDL_SetClipboardText 里面自己留一份。
+        ByteBuffer utf8 = memUTF8(content, true);
+        try {
+            if (!SDLClipboard.SDL_SetClipboardText(utf8)) {
+                throw new IllegalStateException("SDL_SetClipboardText failed: " + SDL3Util.getLastError());
+            }
+        } finally {
+            memFree(utf8);
         }
     }
 }

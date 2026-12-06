@@ -69,7 +69,11 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
     **0.2.9 里全部回退了**：三个切全屏 / 改窗口大小的方法和提交 `84e1480` 里的一模一样。0.2.9 的代码和 0.2.4 只差版本号。
   - 顺带发现、没修的老毛病：窗口本来就不是全屏的时候调 `setWindowedMode`，会干等"出全屏"事件等满 500 毫秒
     （那个事件根本不会来）。gdx-md 平时不走这条路（只有出图工具走），所以没动。要修的话：调之前先看窗口标志里有没有全屏，没有就不等。
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.9-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **0.2.10：剪贴板放得下长文章了**（2026-12-06，gdx-md 报的"复制一篇大的、贴不进新建文档"）。`SDL3Clipboard.setContents` 以前调
+  LWJGL 的 `SDL_SetClipboardText(CharSequence)`，那个重载把 UTF-8 编在 LWJGL 自己的线程栈上（`MemoryStack`，默认 64 KB），
+  超过就 `OutOfMemoryError("Out of stack space")`——中文三字节一个字，两万字上下就到头。现在编在栈外、调完就放。读那一头本来没问题。
+  顺带一句：LWJGL 3.4 里凡是带 `CharSequence` 的重载都走这块 64 KB 的栈，传可能很长的字符串时用 `ByteBuffer` 那个重载。
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.10-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 
