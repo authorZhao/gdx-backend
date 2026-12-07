@@ -1,4 +1,5 @@
 // [COPIED VERBATIM] from libgdx gdx-backend-lwjgl3 1.14.2 (Apache License 2.0, copyright header below). Reused by gdx-backend-sdl3: this class is GLFW-free.
+// gdx-backend-sdl3 的一处改动（0.2.11）：两个 setup 从包级改成 protected，给从字节数组 / 流来的 PCM 用（OpenALStreams）。别的和原文件一样。
 /*******************************************************************************
  * Copyright 2011 See AUTHORS file.
  *
@@ -43,7 +44,7 @@ public class OpenALSound implements Sound {
 	 * @param channels The number of channels for the sound. Most commonly 1 (for mono) or 2 (for stereo).
 	 * @param bitDepth The number of bits in each sample. Normally 16. Can also be 8, 32, 64.
 	 * @param sampleRate The number of samples to be played each second. Commonly 44100; can be anything within reason. */
-	void setup (byte[] pcm, int channels, int bitDepth, int sampleRate) {
+	protected void setup (byte[] pcm, int channels, int bitDepth, int sampleRate) {
 		int validBytes = pcm.length - (pcm.length % (channels * (bitDepth >> 3)));
 		ByteBuffer buffer = BufferUtils.newByteBuffer(validBytes);
 		buffer.put(pcm, 0, validBytes);
@@ -52,7 +53,7 @@ public class OpenALSound implements Sound {
 		setup(buffer.asShortBuffer(), channels, bitDepth, sampleRate);
 	}
 
-	void setup (ShortBuffer pcm, int channels, int bitDepth, int sampleRate) {
+	protected void setup (ShortBuffer pcm, int channels, int bitDepth, int sampleRate) {
 		this.channels = channels;
 		this.sampleRate = sampleRate;
 		int sampleFrames = (pcm.limit() << 1) / (bitDepth >> 3) / channels;

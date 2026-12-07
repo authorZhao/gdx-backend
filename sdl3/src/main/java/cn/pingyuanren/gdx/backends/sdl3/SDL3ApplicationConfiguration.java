@@ -1,5 +1,7 @@
 package cn.pingyuanren.gdx.backends.sdl3;
 
+import cn.pingyuanren.gdx.backends.sdl3.audio.AudioApi;
+import cn.pingyuanren.gdx.backends.sdl3.audio.SdlAudio;
 import com.badlogic.gdx.Files.FileType;
 
 /**
@@ -51,6 +53,9 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
     int audioDeviceBufferSize = 512;
     int audioDeviceBufferCount = 9;
 
+    /** 声音走哪条路；缺省还是 OpenAL（和以前一模一样）。 */
+    AudioApi audioApi = AudioApi.OPENAL;
+
     /** 网络请求最大线程数 */
     int maxNetThreads = Integer.MAX_VALUE;
 
@@ -96,6 +101,7 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
         audioDeviceSimultaneousSources = config.audioDeviceSimultaneousSources;
         audioDeviceBufferSize = config.audioDeviceBufferSize;
         audioDeviceBufferCount = config.audioDeviceBufferCount;
+        audioApi = config.audioApi;
         maxNetThreads = config.maxNetThreads;
         preferencesDirectory = config.preferencesDirectory;
         preferencesFileType = config.preferencesFileType;
@@ -157,11 +163,31 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
         this.disableAudio = disable;
     }
 
-    /** OpenAL 设备参数。 */
+    /**
+     * 音频设备的参数。走 OpenAL 的时候是它的音源数和 AudioDevice 的块大小、块数；走 SDL 的时候前一个还是"同时放几路音效"，
+     * 后两个只管 AudioDevice 排队的长度（实际排的长度不超过 100 毫秒）。
+     */
     public void setAudioConfig(int simultaneousSources, int bufferSize, int bufferCount) {
         this.audioDeviceSimultaneousSources = simultaneousSources;
         this.audioDeviceBufferSize = bufferSize;
         this.audioDeviceBufferCount = bufferCount;
+    }
+
+    /**
+     * 声音走哪条路。缺省 {@link AudioApi#OPENAL}：和以前一模一样。
+     *
+     * <p>{@link AudioApi#SDL}：不开 OpenAL，输出走 SDL3 的音频设备，解码不占渲染线程，还能直接给字节数组和流
+     * （那时候 {@code Gdx.audio} 是 {@link SdlAudio}）。</p>
+     *
+     * <p>系统属性 {@code -Dsdl3.audio=sdl|openal} 优先于这里，用来不改代码做对比。</p>
+     */
+    public void setAudioApi(AudioApi api) {
+        this.audioApi = api == null ? AudioApi.OPENAL : api;
+    }
+
+    /** 声音走哪条路（不含 {@code -Dsdl3.audio} 的覆盖）。 */
+    public AudioApi getAudioApi() {
+        return audioApi;
     }
 
     /** Preferences 存储目录与文件类型（默认 ".prefs/"，External）。 */

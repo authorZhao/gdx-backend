@@ -18,6 +18,8 @@ import com.badlogic.gdx.backends.lwjgl3.Lwjgl3Preferences;
 import com.badlogic.gdx.backends.lwjgl3.audio.Lwjgl3Audio;
 import com.badlogic.gdx.backends.lwjgl3.audio.OpenALLwjgl3Audio;
 import com.badlogic.gdx.backends.lwjgl3.audio.mock.MockAudio;
+import cn.pingyuanren.gdx.backends.sdl3.audio.AudioApi;
+import cn.pingyuanren.gdx.backends.sdl3.audio.SdlAudio;
 import com.badlogic.gdx.utils.Array;
 import com.badlogic.gdx.utils.GdxRuntimeException;
 import com.badlogic.gdx.utils.ObjectMap;
@@ -67,13 +69,20 @@ import static org.lwjgl.sdl.SDLVideo.SDL_GL_STENCIL_SIZE;
  * {@link Application} 的 SDL3 实现（主循环/多窗口结构对齐官方 {@code Lwjgl3Application}，
  * Apache 2.0, See AUTHORS）。窗口/事件/输入走 SDL3；GL 转发、Files/Net/Preferences、
  * OpenAL 音频复用从官方后端原样拷贝的零 GLFW 类（com.badlogic.gdx.backends.lwjgl3 包内标注
- * COPIED VERBATIM 的文件）。
+ * COPIED VERBATIM 的文件）。音频缺省走 OpenAL，可以切到 SDL3 自己的音频设备
+ * （SDL3ApplicationConfiguration.setAudioApi，0.2.11 起），两条路还能同时开着、一个声音一个声音地选。
  */
 public class SDL3Application implements Application {
 
     final Array<SDL3Window> windows = new Array<>();
     private volatile SDL3Window currentWindow;
     private Lwjgl3Audio audio;
+    /** 缺省走的那条路（Gdx.audio 就是它）。 */
+    private AudioApi audioApi = AudioApi.OPENAL;
+    /** 走 SDL 的那一路；缺省是它、或者有人点名要它的时候才起。 */
+    private SdlAudio sdlAudio;
+    /** 走 OpenAL 的那一路；同上。 */
+    private OpenALLwjgl3Audio openalAudio;
     private Files files;
     private Net net;
     private final ObjectMap<String, Preferences> preferences = new ObjectMap<>();
@@ -149,16 +158,11 @@ public class SDL3Application implements Application {
         this.config = config;
 
         Gdx.app = this;
-        if (!config.disableAudio) {
-            try {
-                this.audio = new OpenALLwjgl3Audio(config.audioDeviceSimultaneousSources,
-                        config.audioDeviceBufferSize, config.audioDeviceBufferCount);
-            } catch (Throwable t) {
-                log("SDL3Application", "Couldn't initialize audio, disabling audio", t);
-                this.audio = new MockAudio();
-            }
-        } else {
+        audioApi = resolveAudioApi(config);
+        if (config.disableAudio) {
             this.audio = new MockAudio();
+        } else {
+            this.audio = createAudio(audioApi);
         }
         Gdx.audio = audio;
         this.files = Gdx.files = new Lwjgl3Files();
@@ -181,6 +185,54 @@ public class SDL3Application implements Application {
         } finally {
             cleanup();
         }
+    }
+
+    /** 声音走哪条路：系统属性 sdl3.audio 优先于配置；写错了按配置。 */
+    private static AudioApi resolveAudioApi(SDL3ApplicationConfiguration config) {
+        String override = System.getProperty("sdl3.audio");
+        if (override != null && !override.isBlank()) {
+            try {
+                return AudioApi.valueOf(override.trim().toUpperCase(java.util.Locale.ROOT));
+            } catch (IllegalArgumentException e) {
+                System.err.println("[SDL3Application] sdl3.audio=" + override + " 不认识（只认 sdl / openal），按配置的 " + config.audioApi);
+            }
+        }
+        return config.audioApi;
+    }
+
+    /** 起缺省的那条路；起不来（原生库不在、没有声卡）就换另一条，再不行就不出声。 */
+    private Lwjgl3Audio createAudio(AudioApi api) {
+        Lwjgl3Audio made = startAudio(api);
+        if (made == null) made = startAudio(api == AudioApi.SDL ? AudioApi.OPENAL : AudioApi.SDL);
+        if (made == null) made = new MockAudio();
+        return made;
+    }
+
+    private Lwjgl3Audio startAudio(AudioApi api) {
+        try {
+            return api == AudioApi.SDL ? sdlAudio() : openalAudio();
+        } catch (Throwable t) {
+            log("SDL3Application", "Couldn't initialize " + api + " audio", t);
+            return null;
+        }
+    }
+
+    /** 走 SDL 的那一路（第一次调用才建）。 */
+    private synchronized SdlAudio sdlAudio() {
+        if (sdlAudio == null) {
+            sdlAudio = new SdlAudio(config.audioDeviceSimultaneousSources, config.audioDeviceBufferSize,
+                    config.audioDeviceBufferCount);
+        }
+        return sdlAudio;
+    }
+
+    /** 走 OpenAL 的那一路（第一次调用才建；建的时候才加载 OpenAL Soft）。 */
+    private synchronized OpenALLwjgl3Audio openalAudio() {
+        if (openalAudio == null) {
+            openalAudio = new OpenALLwjgl3Audio(config.audioDeviceSimultaneousSources, config.audioDeviceBufferSize,
+                    config.audioDeviceBufferCount);
+        }
+        return openalAudio;
     }
 
     /** 主循环（对齐官方：每窗口 update → 排空事件 → 全局 runnables → 关闭处理 → idle/sync）。 */
@@ -443,6 +495,11 @@ public class SDL3Application implements Application {
         cleaned = true;
         removeResizeWatch();
         audio.dispose();
+        // 点名叫起来的另一条路（如果有）也收；要在下面的 SDL_Quit 之前
+        disposeAudio(sdlAudio);
+        disposeAudio(openalAudio);
+        sdlAudio = null;
+        openalAudio = null;
         if (glDebugCallback != null) {
             glDebugCallback.free();
             glDebugCallback = null;
@@ -628,6 +685,24 @@ public class SDL3Application implements Application {
     @Override
     public Audio getAudio() {
         return audio;
+    }
+
+    /**
+     * 按名字要一条路。缺省的那条就是 {@code Gdx.audio}；另一条第一次要的时候才起（走 OpenAL 的那条这时候才加载
+     * OpenAL Soft）。{@code disableAudio(true)} 把声音关了的时候，要哪条都是那个不出声的。
+     *
+     * <pre>{@code
+     * SdlAudio sdl = (SdlAudio) ((SDL3Application) Gdx.app).getAudio(AudioApi.SDL);   // 缺省走 OpenAL 的时候要 SDL 的入口
+     * }</pre>
+     */
+    public Audio getAudio(AudioApi api) {
+        if (config.disableAudio) return audio;
+        if (api == null || api == audioApi) return audio;
+        return api == AudioApi.SDL ? sdlAudio() : openalAudio();
+    }
+
+    private static void disposeAudio(Lwjgl3Audio made) {
+        if (made != null) made.dispose();
     }
 
     @Override

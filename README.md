@@ -2,14 +2,14 @@
 
 libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目标：只做桌面版本，
 用 SDL3 替代 GLFW 承担桌面窗口、事件循环、输入/输入法（IME）等平台层职责；
-渲染继续走 LWJGL OpenGL 绑定，音频复用 OpenAL。
+渲染继续走 LWJGL OpenGL 绑定；音频缺省复用 OpenAL，0.2.11 起可以切到 SDL3 自己的音频设备（不开 OpenAL，见下面「0.2.11」）。
 
 ## 模块
 
 | 模块 | 说明 | 状态 |
 |------|------|------|
 | `sdl3` | SDL3 桌面后端（LWJGL 3.4+ 官方 SDL3 绑定 `org.lwjgl:lwjgl-sdl`） | **官方 lwjgl3 后端平替**：多窗口/IME/GL 协商/非连续渲染全通 |
-| `demo` | 后端测试/演示程序 | 多窗口/窗口回调/GL20-32/非连续渲染测试齐 |
+| `demo` | 后端测试/演示程序 | 多窗口/窗口回调/GL20-32/非连续渲染/音频（不出声的自检）测试齐 |
 
 ## 已实现（对齐官方 gdx-backend-lwjgl3 功能面）
 
@@ -73,7 +73,42 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
   LWJGL 的 `SDL_SetClipboardText(CharSequence)`，那个重载把 UTF-8 编在 LWJGL 自己的线程栈上（`MemoryStack`，默认 64 KB），
   超过就 `OutOfMemoryError("Out of stack space")`——中文三字节一个字，两万字上下就到头。现在编在栈外、调完就放。读那一头本来没问题。
   顺带一句：LWJGL 3.4 里凡是带 `CharSequence` 的重载都走这块 64 KB 的栈，传可能很长的字符串时用 `ByteBuffer` 那个重载。
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.10-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **0.2.11：音频可以不走 OpenAL，走 SDL3 自己的音频设备**（2026-12-08）。`config.setAudioApi(AudioApi.SDL)`，系统属性 `-Dsdl3.audio=sdl|openal`
+  优先于它。**缺省还是 OpenAL，和以前一模一样。** 切过去以后：
+  - **不开 OpenAL**：不加载 OpenAL Soft。输出是 SDL 的音频流：重采样、格式转换、多路混合都是 SDL 原生做的。整个后端只开一个逻辑设备
+    （32 位浮点、立体声、输出设备自己的采样率），所有流挂在它上面，到第一次出声才开。设备是系统缺省的那个，拔了耳机 SDL 自己挪。
+  - **解码不占渲染线程**：老路的 Music 是每帧在渲染线程的 `audio.update()` 里解一块，主循环卡住（拖窗口）音乐就断。这边每条 Music
+    是自己的线程解了往 SDL 的流里排，主循环卡着也照放；渲染线程只管发放完的回调。
+  - **WAV 认的编码多了**：老路只认 8 / 16 位 PCM 和 32 / 64 位浮点，别的报"WAV files must be PCM"。这边 PCM 8 / 16 / 24 / 32 位、
+    浮点 32 / 64 位、A-law、mu-law、IMA ADPCM、MS ADPCM、WAVE_FORMAT_EXTENSIBLE 都认（ADPCM 交给 `SDL_LoadWAV_IO` 解）。
+    这些从字节数组走 OpenAL 那条路也认。mp3 还是 JLayer；ogg 换成 stb_vorbis（解码快、能直接定位、不占 2 MB 直接内存）。
+  - **数据不一定是文件**：`SdlAudio.newMusic(byte[])`、`newSound(ByteBuffer)`、`newMusic(InputStream)`、`newSoundFromPcm(short[] / float[], 声道, 采样率)`，
+    格式按内容认（wav / mp3 / ogg，应用可以 `AudioCodecs.register` 加自己的）。`AudioSource.of(Supplier, name)` 每次 play / 循环 / 定位
+    重新取一条流（网络、管道）。`newMusic(FileHandle)` 改成第一次读进内存，以后播放、循环不再碰磁盘（64 MB 以上的照旧读文件）。
+  - **一个声音一个声音地选**：`audio.newMusic(data, AudioApi.OPENAL)`、`audio.newSound(file, AudioApi.OPENAL)`、
+    `((SDL3Application) Gdx.app).getAudio(AudioApi.SDL)`；另一条路第一次被点到的时候才起（走 OpenAL 的那条这时候才加载 OpenAL Soft）。
+    起不来的那条（原生库不在）自动换另一条，再不行就不出声。
+  - **AudioDevice**：排队的长度按时间算（不超过 100 毫秒；8000 Hz 单声道这种老路要排 288 毫秒才挡）；`pause() / resume()` 真管用
+    （老路是空的）；设备半天不取数据的时候 `writeSamples` 直接返回，不把调用的人卡死。
+  - **Sound**：同一个音效的几路由一个 Java 混音台混成一条流（音量、声像、音调都是"放着一半也能改"的），同时放的路数上限还是
+    `audioDeviceSimultaneousSources`，满了把最早开始的让出去。同一帧里先后 `play()` 的几路一起出声。
+  - **AudioRecorder** 走 SDL 的录音设备，不用 Java Sound 了。
+  - 这条路里没有 FFM 上调（SDL 的音频线程不进 Java），拿 native-image 打包只要登记下调的签名。新用到的下调（签名照 LWJGL 的
+    `nSDL_*` 绑定抄）：`SDL_InitSubSystem`、`SDL_QuitSubSystem`、`SDL_GetCurrentAudioDriver`、`SDL_GetAudioPlaybackDevices`、
+    `SDL_GetAudioDeviceName`、`SDL_GetAudioDeviceFormat`、`SDL_OpenAudioDevice`、`SDL_CloseAudioDevice`、`SDL_CreateAudioStream`、
+    `SDL_DestroyAudioStream`、`SDL_BindAudioStream`、`SDL_UnbindAudioStream`、`SDL_GetAudioStreamQueued`、`SDL_PutAudioStreamData`、
+    `SDL_SetAudioStreamGain`、`SDL_ClearAudioStream`、`SDL_FlushAudioStream`、`SDL_OpenAudioDeviceStream`、`SDL_GetAudioStreamData`、
+    `SDL_ResumeAudioStreamDevice`、`SDL_LoadWAV_IO`、`SDL_IOFromConstMem`、`SDL_free`、`SDL_DelayNS`；ogg 另有 stb 的
+    `stb_vorbis_open_memory`、`stb_vorbis_get_info`、`stb_vorbis_get_samples_short_interleaved`、`stb_vorbis_seek`、
+    `stb_vorbis_stream_length_in_samples`、`stb_vorbis_close`（老路给音效解 ogg 的时候本来就用着 stb）。
+  - 实测记住的几件事（SDL 3.4.14）：`SDL_PutAudioStreamData` 不挡，排多少进多少，节奏得自己掌握；`spec.freq` 写 0 拿到的是 44100，
+    不是设备的采样率；暂停用"从设备上解绑"，`SDL_PauseAudioStreamDevice` 暂的是整个逻辑设备；数据到头要 `SDL_FlushAudioStream`，
+    最后几个采样才出得来；设备一回取一整个缓冲，流里排得比它少，缺的那截就是静音。
+  - 自检 `AudioSelfCheck`（窗口隐藏、不出声）：SDL 的 dummy 驱动 132 项；disk 驱动 151 项，多出来的是把"本来该送到喇叭的采样"
+    写进文件，核对音量、声像、混音、重采样、变调落到采样上对不对。用法见下面「构建」。验 OpenAL 那条路的时候要设 `ALSOFT_DRIVERS=null`。
+  - 代码在 `cn.pingyuanren.gdx.backends.sdl3.audio`。COPIED VERBATIM 的文件只动了一处：`OpenALSound` 的两个 `setup` 从包级改成 `protected`
+    （给字节数组来的 PCM 用），文件头里写了。
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.11-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 
@@ -127,6 +162,37 @@ config.setLiveResizeRendering(true);   // 或者启动参数 -Dsdl3.liveResize=t
   事件泵里的时候缩放"这条路原样走一遍，顺带验开关、系统属性覆盖、异常处理和收尾。真拖起来黑不黑它
   造不出来，得人拖。
 
+## 音频：OpenAL 还是 SDL3（0.2.11 起）
+
+```java
+import cn.pingyuanren.gdx.backends.sdl3.audio.AudioApi;
+import cn.pingyuanren.gdx.backends.sdl3.audio.AudioSource;
+import cn.pingyuanren.gdx.backends.sdl3.audio.SdlAudio;
+
+SDL3ApplicationConfiguration config = new SDL3ApplicationConfiguration();
+config.setAudioApi(AudioApi.SDL);       // 缺省 OPENAL（和以前一样）；-Dsdl3.audio=sdl|openal 优先于它
+
+// 走 SDL 的时候 Gdx.audio 是 SdlAudio；libGDX 的 Audio 接口照常用
+SdlAudio audio = (SdlAudio) Gdx.audio;
+Sound hit = audio.newSound(Gdx.files.internal("sounds/hit.wav"));
+Music bgm = audio.newMusic(Gdx.files.internal("music/bgm.mp3"));   // 第一次读进内存，以后不再读磁盘
+
+// 数据不一定是文件：字节数组、ByteBuffer、流；格式按内容认（wav / mp3 / ogg）
+Music fromBytes = audio.newMusic(bytes);
+Sound fromBuffer = audio.newSound(byteBuffer);
+Music fromStream = audio.newMusic(inputStream);                     // 第一次读到内存里，之后可以循环、定位
+Music live = audio.newMusic(AudioSource.of(() -> socket.getInputStream(), "网络流"));   // 每次 play 重新取
+Sound raw = audio.newSoundFromPcm(shorts, 1, 22050);                // 现成的 PCM
+
+// 个别声音非要走另一条路
+Music oldWay = audio.newMusic(bytes, AudioApi.OPENAL);
+OpenALLwjgl3Audio openal = ((SDL3Application) Gdx.app).getAudio(AudioApi.OPENAL);   // 缺省走 OpenAL 的时候反过来要 SDL 的也是这个写法
+```
+
+- 走 SDL 的那条不加载 OpenAL Soft；切过去以后 `OpenALLwjgl3Audio` 那几个类照样能用（点了名才起）。
+- 老代码不改一行还是走 OpenAL：`Gdx.audio` 的类型、行为都和 0.2.10 一样。
+- 这条路里 `Music` 的解码在它自己的线程上，渲染线程每一帧只管发放完的回调（和老路一样在渲染线程上调）。
+
 ## 技术选型（调研结论）
 
 - **无需自行用 Java FFM 生成 SDL3 绑定**：LWJGL 3.4.0（2026-01-18）起官方自带
@@ -152,6 +218,9 @@ config.setLiveResizeRendering(true);   // 或者启动参数 -Dsdl3.liveResize=t
 ./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.MouseButtonSelfCheck  # 鼠标键映射的无头自检（17 项）：往 SDL 队列里塞五个键的按下 / 松开
 ./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.DesktopFreeSelfCheck  # openURI / getTextInput 的无头自检（13 项）；真打开地址要设环境变量 SDL3_PROBE_OPEN_URL
 ./gradlew :sdl3:noDesktopCheck           # class 里不许有 AWT / Swing（发到 mavenLocal 之前自动跑）
+./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.AudioSelfCheck              # 音频的无头自检（不出声；SDL 的 dummy 驱动）
+SDL_AUDIODRIVER=disk SDL_AUDIO_DISK_OUTPUT_FILE=build/audio-selfcheck.raw ALSOFT_DRIVERS=null \
+  ./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.AudioSelfCheck              # 再把该送到喇叭的采样写进文件核对（也不出声）
 ```
 
 要求 JDK 25+（与 bs-ui 桌面模块一致）。

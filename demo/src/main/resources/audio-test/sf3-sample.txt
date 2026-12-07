@@ -1,0 +1,5 @@
+sf3-sample.ogg
+自检用的 Ogg Vorbis 素材：从 FluidR3Mono_GM.sf3 里切出来的一个采样（"Mellow P200 A#3"，29811 字节）。
+FluidR3 Mono GM by Frank Wen (2000-2002/2008), Michael Cowgill (2014-16), Ethan Winer, Michael Schorsch.
+Released under the MIT license. 来源：MuseScore v2.1.0 share/sound/FluidR3Mono_GM.sf3。
+只用在这个自检里，不进发布的 jar。
