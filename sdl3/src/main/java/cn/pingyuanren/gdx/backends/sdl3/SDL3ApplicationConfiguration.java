@@ -15,15 +15,27 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
     }
 
     /**
-     * IME 界面实现方式（对应 SDL hint {@code SDL_IME_IMPLEMENTED_UI}）。
+     * IME 界面由谁画（SDL 的 hint {@code SDL_IME_IMPLEMENTED_UI}，得在 SDL_Init 以前设——这个后端在自己的构造函数里设）。
+     *
+     * <p>SDL 只看这个字串里有没有 {@code composition}、{@code candidates} 两个词（逗号隔开可以都写）：写到的哪一类界面
+     * 由<b>应用自己画</b>，没写到的交给系统 / 输入法；写别的字等于没写（2026-12-10 核对 SDL 的文档和 Windows 那份源码，
+     * {@code src/video/windows/SDL_windowskeyboard.c} 的 {@code IME_Init} 就是两个 {@code SDL_strstr}）。</p>
      * <ul>
-     *   <li>{@link #OS}：系统原生 IME 界面（Windows 微软拼音原生候选窗，与 GLFW 后端观感一致，默认）</li>
-     *   <li>{@link #SDL}：SDL 自绘 IME 界面（观感依 SDL 而定）</li>
-     *   <li>{@link #APP}：应用自绘（SDL 只发 TextEditing 事件，不显示任何 IME 界面）</li>
+     *   <li>{@link #OS}（{@code "none"}）：组字中的文本、候选窗都由系统 / 输入法自己画（微软拼音原生的候选窗，与 GLFW 后端观感一致，默认）。
+     *       <b>Windows 上 SDL 这时候不处理组合消息，一条 TextEditing 事件都不发</b>——应用想自己画组字中的文本也收不到，
+     *       能看到什么全看输入法自己的界面；</li>
+     *   <li>{@link #COMPOSITION}（{@code "composition"}，0.2.12 起）：应用自己画组字中的预编辑文本（SDL 发 TextEditing），
+     *       候选窗还是系统的；</li>
+     *   <li>{@link #SDL}：同 {@link #OS}。SDL3 在 Windows 上已经不自己画输入法界面了；以前写的值 {@code "1"} SDL 也不认，
+     *       实际一直是系统原生；</li>
+     *   <li>{@link #APP}：同 {@link #OS}（0.2.12 起）。本意是"应用全自己画"，那得写成 {@code "composition,candidates"}，
+     *       还得应用自己处理候选事件（SDL_EVENT_TEXT_EDITING_CANDIDATES）——这个后端现在还没把候选事件往上抛，
+     *       先不留这个口子，免得选了它候选窗一个都不出。</li>
      * </ul>
      */
     public enum ImeImplementedUi {
-        OS("0"), SDL("1"), APP("2");
+        OS("none"), SDL("none"), APP("none"),
+        COMPOSITION("composition");
 
         final String value;
 
@@ -196,7 +208,10 @@ public class SDL3ApplicationConfiguration extends SDL3WindowConfiguration {
         this.preferencesFileType = preferencesFileType;
     }
 
-    /** IME 界面实现方式（默认 {@link ImeImplementedUi#OS} 系统原生，与 GLFW 一致）。 */
+    /**
+     * IME 界面由谁画（默认 {@link ImeImplementedUi#OS} 系统原生，与 GLFW 一致）。应用要自己画组字中的文本
+     * （预编辑的拼音）就选 {@link ImeImplementedUi#COMPOSITION}，并且用 {@code SDL3Input.setTextInputDelegate} 接 TextEditing 事件。
+     */
     public void setImeImplementedUi(ImeImplementedUi ui) {
         this.imeUi = ui;
     }

@@ -21,7 +21,8 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
 - **GL 版本协商**：GLEmulation GL20（最高兼容，实测 GL 4.6）/GL30/31/32（core profile，实测 3.2 core）、MSAA/深度模板位深、双清屏初始背景色、seamless cubemap 自动启用
 - **非连续渲染**：`setContinuousRendering(false)` + `requestRendering()`，空闲用 `SDL_WaitEventTimeout` 等待（不空转）
 - **生命周期**：pauseWhenMinimized/pauseWhenLostFocus、resetDeltaTime、idleFPS
-- **IME 扩展**（SDL3 独有优势）：`SDL3Input.Sdl3TextInputDelegate`（组合输入事件上抛）、`setTextInputRectangle` 候选窗跟随
+- **IME 扩展**（SDL3 独有优势）：`SDL3Input.Sdl3TextInputDelegate`（组合输入事件上抛）、`setTextInputRectangle` 候选窗跟随。
+  **组合事件要在 `config.setImeImplementedUi(ImeImplementedUi.COMPOSITION)` 下才有**（0.2.12 起；缺省的系统原生界面上 SDL 不发，见下面「0.2.12」）
 - **文件对话框（SDL 3.2+ 原生）**：`Sdl3FileDialog`（open/save/pickFolder，异步回调转同步阻塞语义），可替代 lwjgl-nfd
 - **文件拖放**：`SDL3WindowListener.filesDropped(String[])` 原生事件（无需 GLFW 版的 render 钩子 hack）；
   一次拖进来的几个文件一起给出（0.2.0 起，以前只给最后一个）。拖放源给的格式是"文本"、内容是一个存在的本地
@@ -108,7 +109,22 @@ libgdx 桌面后端集合（独立于 bs-ui 仓库，与 bs-ui 平级）。目�
     写进文件，核对音量、声像、混音、重采样、变调落到采样上对不对。用法见下面「构建」。验 OpenAL 那条路的时候要设 `ALSOFT_DRIVERS=null`。
   - 代码在 `cn.pingyuanren.gdx.backends.sdl3.audio`。COPIED VERBATIM 的文件只动了一处：`OpenALSound` 的两个 `setup` 从包级改成 `protected`
     （给字节数组来的 PCM 用），文件头里写了。
-- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.11-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
+- **0.2.12：输入法的界面由谁画，设置值改对了**（2026-12-10，gdx-md 报的"打拼音看不到组字的过程，只能看到整词"）。
+  `SDL3ApplicationConfiguration.ImeImplementedUi` 以前的值是 `"0" / "1" / "2"`，可 SDL 只认字串里有没有 `composition`、`candidates`
+  两个词（`SDL_IME_IMPLEMENTED_UI` 的文档；源码 `src/video/windows/SDL_windowskeyboard.c` 的 `IME_Init`）：
+  - **Windows 上 SDL 只有在设置里写了 `composition` 的时候才处理 `WM_IME_COMPOSITION`**，才发 TextEditing（组合中的文本）和上屏那一下的
+    TextInput；不写就一条都不发，全交给系统 / 输入法自己的界面。所以以前应用里"把组字中的文本画在光标处"的代码从来没收到过事件，
+    能看到什么全看输入法自己画了什么（微软拼音的候选窗里只有候选的词，没有打进去的拼音）。
+  - 现在：`OS` / `SDL` / `APP` 都是 `"none"`（和以前的实际效果一样，系统原生；默认不变）；新加 **`COMPOSITION("composition")`**：
+    应用自己画组字中的预编辑文本、候选窗还是系统的。`setTextInputDelegate` 接 `onTextEditing`。
+  - 候选窗由应用画（`"composition,candidates"`，独占全屏下系统界面看不见的时候用）**还没接出来**：那个后端还没把
+    `SDL_EVENT_TEXT_EDITING_CANDIDATES`（SDL 3.4 起）往上抛，所以没留这个值。
+  - 自检 `ImeSelfCheck`（窗口隐藏）：配置真到了 SDL 手里（`SDL_GetHint`），缺省 `none`、选了 `COMPOSITION` 是 `composition`；
+    往 SDL 的队列里塞组合、上屏事件，从 `Sdl3TextInputDelegate` 收到的文字、光标位置原样，上屏的字同时从 `keyTyped` 进输入处理器。
+    `./gradlew :demo:run -PmainClass=cn.pingyuanren.gdx.backend.demo.ImeSelfCheck`，加 `-Dsdl3.imeCheck=composition` 换成后一种。
+  - 这个设置得在 SDL_Init 以前给，后端在自己的构造函数里设；应用启动以后改不了。
+  - 真输入法里的效果要人在机器前看（主机上还没验）；分析和 gdx-md 那头的改动见 gdx-md 的 `docs/ime-pinyin.md`。
+- **发布**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.12-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）
 
 ## 与官方后端的已知差异（仅剩平台限制项）
 

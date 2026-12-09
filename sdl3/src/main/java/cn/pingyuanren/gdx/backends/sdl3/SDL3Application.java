@@ -132,9 +132,9 @@ public class SDL3Application implements Application {
         // 加载 libgdx 自身 JNI natives（BufferUtils 等）
         Lwjgl3NativesLoader.load();
 
-        // IME 界面实现方式：必须在 SDL_Init 前设置。
-        // 默认 OS（系统原生，Windows 上与 GLFW 后端一致的微软拼音体验）；
-        // SDL 默认行为是自绘/隐藏原生 UI，会让输入法观感"不原生"。
+        // IME 界面由谁画：必须在 SDL_Init 前设置。缺省 OS（none）：组字文本、候选窗都由系统 / 输入法自己画。
+        // Windows 上 SDL 只有在这个值里写了 "composition" 的时候才处理组合消息、才发 TextEditing——
+        // 应用要自己画组字中的文本就选 ImeImplementedUi.COMPOSITION（0.2.12 起）。
         SDL3ApplicationConfiguration copied = SDL3ApplicationConfiguration.copy(config);
         org.lwjgl.sdl.SDLHints.SDL_SetHint(org.lwjgl.sdl.SDLHints.SDL_HINT_IME_IMPLEMENTED_UI,
                 copied.imeUi.value);
