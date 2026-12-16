@@ -3,20 +3,19 @@ plugins {
     id 'maven-publish'
 }
 
-publishing {
-    publications {
-        maven(MavenPublication) {
-            from components.java
-        }
-    }
-}
+// 发布配置：mavenLocal 平时用；Maven Central 的两条路（staging / bundle）见 gradle/publish.gradle，
+// 步骤和账号见 docs/publish-maven-central.md，一键脚本是 deploy/publish-central.sh
+ext.publishArtifactId  = 'sdl3'
+ext.publishDescription = 'libGDX desktop backend built on SDL3: window / input / IME / audio, drop-in for gdx-backend-lwjgl3'
+ext.publishToCentral = true      // 往 Maven Central 打 bundle 的时候把这个模块算进去
+apply from: "$rootDir/gradle/publish.gradle"
 
 // ============================================================================
 // AWT / Swing 不许进这个库：进了 native-image 打的包，exe 目录里就跟着来 awt.dll、jawt.dll、javaaccessbridge.dll，
 // 还有一整串 java.desktop 的类。2026-12-02 查出来是两处（都是 libGDX 官方 lwjgl3 后端原样搬过来的）：
 // Lwjgl3Net.openURI 用了 java.awt.Desktop、SDL3Input.getTextInput 用了 Swing 的输入框。
 // 查的是编译出来的 class 文件（常量池里的类名），所以全限定名写法、不经过 import 的也跑不掉。
-//   ./gradlew :sdl3:noDesktopCheck        发到 mavenLocal 之前自动跑（publishToMavenLocal 依赖它）
+//   ./gradlew :sdl3:noDesktopCheck        发到 mavenLocal / Maven Central 之前自动跑（几个发布任务都依赖它）
 // 不算的：javax.sound.sampled（JavaSoundAudioRecorder，从官方后端原样拷来的）也在 java.desktop 模块里，
 // 但它是 Java Sound，不带 awt.dll；用这个后端的应用不录音就走不到它。
 // ============================================================================
@@ -46,6 +45,8 @@ tasks.register('noDesktopCheck') {
 
 tasks.named('check') { dependsOn tasks.named('noDesktopCheck') }
 tasks.matching { it.name == 'publishToMavenLocal' }.configureEach { dependsOn tasks.named('noDesktopCheck') }
+// 发到 Maven Central 的两条路（centralPortal / centralBundle 两个仓库）也先过这一关
+tasks.matching { it.name.startsWith('publishMavenJavaPublicationToCentral') }.configureEach { dependsOn tasks.named('noDesktopCheck') }
 
 dependencies {
     // libgdx 核心（Application/Input/Graphics 等接口）

@@ -1,0 +1,180 @@
+// ============================================================================
+// gdx-backend 库模块公共 Maven 发布配置（写法照 bs-ui 的 gradle/publish.gradle）
+//
+// 用法（在要发布的子模块 build.gradle 里）：
+//
+//   plugins {
+//     id 'java-library'
+//     id 'maven-publish'          // ← 必须在 plugins{} 块声明，不能 apply
+//   }
+//
+//   ext.publishArtifactId  = 'sdl3'
+//   ext.publishDescription = 'libGDX desktop backend built on SDL3 ...'
+//   ext.publishToCentral   = true      // 往 Maven Central 打 bundle 的时候把这个模块算进去
+//   apply from: "$rootDir/gradle/publish.gradle"
+//
+// 坐标：group = cn.pingyuanren（和 bs-ui 同一个 namespace，Central 那边已经验证过），version = projectVersion
+// 产物：主 jar + sources jar + javadoc jar（中央仓库强制要后两个）；发中央仓库时每个文件都带签名（.asc）
+//
+// 去处有三种（步骤、账号、排错见 docs/publish-maven-central.md；一键脚本是 deploy/publish-central.sh）：
+//   ./gradlew :sdl3:publishToMavenLocal
+//       平时用：发到本机 mavenLocal，不签名、不要账号
+//   ./gradlew :sdl3:publishMavenJavaPublicationToCentralPortalRepository -PcentralRelease=true
+//       中央仓库 ①：PUT 到 OSSRH Staging API（bs-ui 0.3.2 就是从这儿发的）。传完 Portal 里还看不到，
+//       得再调一次它的 manual/upload 端点，脚本会接着做
+//   ./gradlew centralBundle -PcentralRelease=true
+//       中央仓库 ②：签名后发到 build/central-repo/，打成一个 build/central-bundle/<工程名>-<版本>.zip
+//       （Portal Publisher API 要的那个包）。只打包，不上传；上传是脚本的事。这是根工程上的任务，
+//       几个模块一起打进一个 zip——模块在自己的 build.gradle 里写了 ext.publishToCentral = true 才进包
+//
+// 账号和密钥只在带 -PcentralRelease 的时候才读，放 GRADLE_USER_HOME/gradle.properties（不进仓库）：
+//   centralUser / centralToken    Central Portal 里生成的用户令牌
+//   signingKey / signingPassword  GPG 私钥（armor 导出，换行写成 \n）和它的口令
+// ============================================================================
+
+// javadoc 容错（照 bs-ui）：个别注释里有引用不到的 @link、不规整的 HTML，不拦发布。
+// javadocJar 照样生成，满足 Maven Central 的要求。
+javadoc {
+    options {
+        encoding = 'UTF-8'
+        charSet = 'UTF-8'
+        addStringOption('Xdoclint:none', '-quiet')
+    }
+    failOnError = false
+}
+
+// sources jar（Maven Central 强制要求；本地用也方便 IDE 里跳转）
+tasks.register('sourcesJar', Jar) {
+    from sourceSets.main.allSource
+    archiveClassifier = 'sources'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+// javadoc jar（Maven Central 强制要求）
+tasks.register('javadocJar', Jar) {
+    dependsOn javadoc
+    from javadoc.destinationDir
+    archiveClassifier = 'javadoc'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            artifact sourcesJar
+            artifact javadocJar
+            artifactId = project.ext.has('publishArtifactId')
+                    ? project.ext.publishArtifactId : project.name
+
+            // Central 会核对 POM 里的这几项，缺了部署会校验失败
+            pom {
+                name = project.ext.has('publishArtifactId')
+                        ? project.ext.publishArtifactId : project.name
+                description = project.ext.has('publishDescription')
+                        ? project.ext.publishDescription : 'gdx-backend library'
+                url = 'https://github.com/authorZhao/gdx-backend'
+
+                licenses {
+                    license {
+                        name = 'Mozilla Public License 2.0'
+                        url = 'https://mozilla.org/MPL/2.0/'
+                    }
+                }
+
+                developers {
+                    developer {
+                        id = 'authorZhao'
+                        name = 'authorZhao'
+                    }
+                }
+
+                scm {
+                    connection = 'scm:git:https://github.com/authorZhao/gdx-backend.git'
+                    developerConnection = 'scm:git:ssh://github.com/authorZhao/gdx-backend.git'
+                    url = 'https://github.com/authorZhao/gdx-backend'
+                }
+            }
+        }
+    }
+
+    repositories {
+        // 平时：发到 mavenLocal，别的项目直接 implementation 'cn.pingyuanren:sdl3:<版本>'
+        mavenLocal()
+    }
+}
+
+// ============================================================================
+// Maven Central（默认【关】）：带 -PcentralRelease 才启用签名和下面两个仓库
+// 前置（详见 docs/publish-maven-central.md）：
+//   - GRADLE_USER_HOME/gradle.properties 里配 centralUser / centralToken / signingKey / signingPassword
+//   - 版本号不能带 -SNAPSHOT（bundle 那条路不接受快照；staging 那条路快照走另一个仓库，见下）
+// ============================================================================
+if (project.hasProperty('centralRelease')) {
+    apply plugin: 'signing'
+    signing {
+        useInMemoryPgpKeys(
+                findProperty('signingKey') as String,
+                findProperty('signingPassword') as String)
+        sign publishing.publications.mavenJava
+    }
+
+    publishing {
+        repositories {
+            maven {
+                name = 'centralPortal'
+                // 端点（以 central.sonatype.org 官方文档为准）：
+                //   release  → OSSRH Staging API：Central Portal 给 Gradle maven-publish 这类"只会 PUT"的工具
+                //              留的兼容端点；maven-central/ 是只读的下载仓库，往那儿 PUT 是 404
+                //   snapshot → Central 的 snapshot 仓库（直接 PUT，不走 bundle）
+                // PUT 完以后部署还停在兼容层里，要到 Portal 里看得再调一次 manual/upload（脚本做）
+                // 两个地址都能用 -PcentralStagingUrl= / -PcentralSnapshotUrl= 换（端点变了、或者对着假的服务器试脚本的时候）
+                url = version.toString().endsWith('SNAPSHOT')
+                        ? uri(findProperty('centralSnapshotUrl') ?: 'https://central.sonatype.com/repository/maven-snapshots/')
+                        : uri(findProperty('centralStagingUrl') ?: 'https://ossrh-staging-api.central.sonatype.com/service/local/staging/deploy/maven2/')
+                credentials {
+                    username = findProperty('centralUser') as String
+                    password = findProperty('centralToken') as String
+                }
+            }
+
+            // bundle 用的本地目录仓库：签名后的文件先落在这儿（主 jar / sources / javadoc / pom，各带 .asc 和校验和），
+            // 再由下面的 centralBundle 打成一个 zip
+            maven {
+                name = 'centralBundle'
+                url = rootProject.layout.buildDirectory.dir('central-repo').get().asFile.toURI()
+            }
+        }
+    }
+
+    // ---- 打成一个 bundle zip（多模块也行）----
+    // 汇总的任务登记在根工程上；每个应用了本脚本的模块把自己"发到本地目录"的那一步挂上去。
+    def bundleDir = rootProject.layout.buildDirectory.dir('central-repo')
+
+    // 每回打包前把目录清掉，别把上回的版本一起打进 zip。所有模块的发布任务都先过它这一关
+    def cleanBundle = rootProject.tasks.maybeCreate('centralBundleClean')
+    cleanBundle.group = 'publishing'
+    cleanBundle.description = '清掉上回打包留在 build/central-repo/ 里的东西'
+    cleanBundle.doLast { bundleDir.get().asFile.deleteDir() }
+
+    def toBundle = tasks.named('publishMavenJavaPublicationToCentralBundleRepository')
+    toBundle.configure { dependsOn cleanBundle }
+
+    // 只打包、不上传：build/central-bundle/<工程名>-<版本>.zip，zip 的根就是 cn/pingyuanren/<artifactId>/<版本>/…
+    // maven-metadata.xml 不进包：那是 Gradle 给本地目录仓库顺手生成的，没有签名，Central 那边自己的元数据自己生成
+    if (rootProject.tasks.findByName('centralBundle') == null) {
+        rootProject.tasks.register('centralBundle', Zip) {
+            group = 'publishing'
+            description = '签名后发到 build/central-repo/，再打成一个 zip（Maven Central Portal 的 bundle）；不上传'
+            from rootProject.layout.buildDirectory.dir('central-repo')
+            exclude '**/maven-metadata.xml', '**/maven-metadata.xml.*'
+            archiveFileName = "${rootProject.name}-${version}.zip"
+            destinationDirectory = rootProject.layout.buildDirectory.dir('central-bundle')
+        }
+    }
+    // 包里只收"这一回要发"的模块：模块在自己的 build.gradle 里写了 ext.publishToCentral = true 才算进去
+    // （应用了本脚本、可这一回不发的模块——比如纯资源、内容没变的——就留在包外头）
+    if (project.ext.has('publishToCentral') && project.ext.publishToCentral) {
+        rootProject.tasks.named('centralBundle', Zip) { dependsOn toBundle }
+    }
+}
