@@ -1,0 +1,98 @@
+gdx-backend
+Copyright (c) 2026 gdx-backend contributors
+
+本项目（gdx-backend）基于 Mozilla Public License 2.0 开源，详见 LICENSE。
+本 NOTICE 文件列出拷贝进源码的第三方代码（vendored）、运行时随依赖带出的第三方库，
+以及引用的开源依赖，供下游使用者合规参考。本文件内容仅供参考，不修改 LICENSE。
+
+================================================================================
+一、拷贝进源码的第三方代码（Vendored）
+================================================================================
+
+为了不依赖官方的 gdx-backend-lwjgl3 jar（也让 GLFW 一行都不进本仓库），本仓库从
+libGDX 1.14.2 的 gdx-backend-lwjgl3 源码级拷贝了与窗口 / GLFW 无关的类，放在
+sdl3 模块的 com.badlogic.gdx.backends.lwjgl3 包里。每个文件的第一行都标着 [COPIED VERBATIM]。
+这些文件是 libGDX 的代码，遵循 Apache License 2.0，不在本项目 MPL 2.0 的范围内。
+
+  来源：https://github.com/libgdx/libgdx （gdx-backend-lwjgl3 1.14.2）
+  协议：Apache License 2.0（https://www.apache.org/licenses/LICENSE-2.0）
+  版权：Copyright 2011 See AUTHORS file（写在各文件的版权头里）
+
+  文件（26 个）：
+    Lwjgl3ApplicationLogger.java
+    Lwjgl3FileHandle.java
+    Lwjgl3Files.java
+    Lwjgl3GL20.java *
+    Lwjgl3GL30.java *
+    Lwjgl3GL31.java
+    Lwjgl3GL32.java
+    Lwjgl3NativesLoader.java
+    Lwjgl3Net.java *
+    Lwjgl3Preferences.java
+    audio/JavaSoundAudioRecorder.java
+    audio/Lwjgl3Audio.java
+    audio/Mp3.java
+    audio/Ogg.java
+    audio/OggInputStream.java **
+    audio/OpenALAudioDevice.java
+    audio/OpenALLwjgl3Audio.java
+    audio/OpenALMusic.java
+    audio/OpenALSound.java *
+    audio/OpenALUtils.java
+    audio/Wav.java
+    audio/mock/MockAudio.java
+    audio/mock/MockAudioDevice.java
+    audio/mock/MockAudioRecorder.java
+    audio/mock/MockMusic.java
+    audio/mock/MockSound.java
+
+  和上游的差别（2026-12-16 和 libGDX 1.14.2 的 sources jar 逐个比过）：
+    - 没带 * 的 22 个：除了第一行加的那句标注，和上游一样。
+    - 带 * 的 4 个有改动，每个文件头上都写了 [SDL3 CHANGE]：
+        Lwjgl3GL20 / Lwjgl3GL30   类从包级改成 public（给 SDL3Graphics 用）
+        Lwjgl3Net                 构造函数改成只收 maxNetThreads；openURI 改走 SDL_OpenURL，
+                                  不再用 java.awt.Desktop（AWT 会跟着进 native-image 的 exe）
+        audio/OpenALSound         两个 setup 从包级改成 protected（给字节数组 / 流来的 PCM 用）
+    - Lwjgl3Audio.java、audio/OpenALUtils.java 在上游就没有版权头，按 libGDX 整体的
+      Apache License 2.0 分发。
+    - audio/OggInputStream.java 里保留着 Slick 2D 的版权声明（Copyright (c) 2007, Slick 2D，
+      BSD 3-Clause），原样未动。
+
+================================================================================
+二、运行时随依赖带出的第三方库（以 Maven 依赖的形式，不在本仓库源码里）
+================================================================================
+
+  这些库由 sdl3 的 POM 以 runtime 依赖带进使用者的工程；它们各自的许可证不变：
+
+  - libGDX 1.14.2（gdx、gdx-platform 的 natives）        Apache License 2.0
+                                                https://libgdx.com/
+  - LWJGL 3.4.3（lwjgl、lwjgl-sdl、lwjgl-opengl、
+    lwjgl-openal、lwjgl-stb 及三大桌面平台的 natives）    BSD 3-Clause
+                                                https://www.lwjgl.org/license
+  - SDL 3.4.x（在 lwjgl-sdl 的 natives 里）              zlib License
+                                                https://www.libsdl.org/
+  - OpenAL Soft（在 lwjgl-openal 的 natives 里）         LGPL-2.0-or-later
+                                                https://openal-soft.org/
+  - stb（在 lwjgl-stb 的 natives 里；stb_vorbis 解 ogg）  Public Domain / MIT-0
+                                                https://github.com/nothings/stb
+  - JLayer 1.0.1-gdx（libGDX 的分支，解 mp3）             GNU LGPL 2.1
+                                                https://github.com/libgdx/libgdx
+  - JOrbis 0.0.17（OpenAL 那条路解 ogg）                  GNU LGPL 2.1
+                                                https://www.jcraft.com/jorbis/
+
+  LGPL 的两个 jar（JLayer、JOrbis）是未改动地以依赖形式使用的，使用者可以自行替换成别的版本。
+  OpenAL Soft 是动态库，LGPL 允许这样链接；不想带它的，把音频切到 SDL 那条路
+  （config.setAudioApi(AudioApi.SDL)），那条路不加载 OpenAL。
+
+================================================================================
+三、设计参考（不是依赖）
+================================================================================
+
+  - bs-ui（MPL 2.0）  https://github.com/authorZhao/bs-ui
+    同作者的 libGDX UI 组件库，和本仓库平级、互不依赖；两者的发布配置（gradle/publish.gradle）是同一套写法。
+  - 官方 gdx-backend-lwjgl3 的结构：本仓库的类名、配置项、回调签名都对齐它，好让工程从 GLFW 换到 SDL3 时少改代码。
+
+================================================================================
+若本 NOTICE 有任何遗漏或标注不当，欢迎指正。
+联系方式：authorZhao <2519946973@qq.com>
+项目地址：https://github.com/authorZhao/gdx-backend

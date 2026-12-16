@@ -25,8 +25,9 @@ dependencies {
 run {
     setIgnoreExitValue(true)
 
-    // native 崩溃诊断：崩溃日志定向输出；FFM 直调需 native access 授权
-    jvmArgs "-XX:ErrorFile=J:/work_note/space2/gdx-backend/build/hs_err.log", "--enable-native-access=ALL-UNNAMED"
+    // native 崩溃诊断：崩溃日志写到自己的 build 目录（以前写死的是另一台机器的 J: 盘路径）；FFM 直调需 native access 授权
+    jvmArgs "-XX:ErrorFile=${layout.buildDirectory.get().asFile.absolutePath.replace('\\', '/')}/hs_err.log",
+            "--enable-native-access=ALL-UNNAMED"
 
     // 转发 gdx.* / bs.* / sdl3.* 系统属性到运行 JVM
     System.getProperties().each { k, v ->

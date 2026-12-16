@@ -1,3 +1,14 @@
+/*
+ * gdx-backend — libGDX 桌面后端集合（SDL3）
+ * Copyright (c) 2026 gdx-backend contributors
+ *
+ * This Source Code Form is subject to the terms of the Mozilla Public
+ * License, v. 2.0. If a copy of the MPL was not distributed with this
+ * file, You can obtain one at https://mozilla.org/MPL/2.0/.
+ *
+ * Project home: https://github.com/authorZhao/gdx-backend
+ */
+
 /**
  * libgdx 桌面后端：基于 SDL3（替代 GLFW）的窗口、事件与输入实现。
  *
