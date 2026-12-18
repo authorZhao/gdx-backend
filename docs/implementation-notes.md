@@ -132,6 +132,9 @@
   - 发布到 Maven Central 的配置（`gradle/publish.gradle`、`deploy/publish-central.sh`），见 [publish-maven-central.md](./publish-maven-central.md)。
   - demo 的 `-XX:ErrorFile` 从写死的 `J:/…` 改成自己的 build 目录（以前那台机器的路径）。
   - 为什么从 0.2.12 升一号：代码动过（"代码有动就升级"）。
+- **0.2.14：第一次正式发到 Maven Central**（2026-12-19）。没有功能改动，代码和 0.2.13 一样。
+  - 发的只有 `cn.pingyuanren:sdl3` 这一个坐标。javadoc 包里不带 JDK 自带的网页字体（24 个 DejaVu 的 woff / woff2，约 4 MB），文档网页用浏览器默认字体；整包 0.8 MB（主 jar 224 KB、sources 162 KB、javadoc 464 KB）。
+  - 为什么是 0.2.14：0.2.13 只做了开源准备、没有发出去，号跳过了。
 - **发布到本机仓库**：`./gradlew :sdl3:publishToMavenLocal` → `cn.pingyuanren:sdl3:0.2.13-SNAPSHOT`（消费方示例：java-decompile 项目的 `gdx-sdl3` 模块）。发到 Maven Central 见 [publish-maven-central.md](./publish-maven-central.md)。
 
 ## 与官方后端的已知差异（仅剩平台限制项）

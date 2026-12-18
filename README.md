@@ -130,7 +130,7 @@
 repositories { mavenCentral() }
 
 dependencies {
-    implementation 'cn.pingyuanren:sdl3:0.2.13'   // 版本号以 Central 上的最新版为准
+    implementation 'cn.pingyuanren:sdl3:0.2.14'   // 版本号以 Central 上的最新版为准
 }
 ```
 

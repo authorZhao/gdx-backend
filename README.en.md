@@ -138,7 +138,7 @@ Reading mode:
 repositories { mavenCentral() }
 
 dependencies {
-    implementation 'cn.pingyuanren:sdl3:0.2.13'   // check Central for the latest version
+    implementation 'cn.pingyuanren:sdl3:0.2.14'   // check Central for the latest version
 }
 ```
 

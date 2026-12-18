@@ -51,7 +51,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'cn.pingyuanren:sdl3:0.2.13'       // check Central for the latest version
+    implementation 'cn.pingyuanren:sdl3:0.2.14'       // check Central for the latest version
     implementation 'com.badlogicgames.gdx:gdx:1.14.2'
 
     // only if you use FreeType fonts (sdl3 itself does not need them)

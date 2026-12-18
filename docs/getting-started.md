@@ -49,7 +49,7 @@ repositories {
 }
 
 dependencies {
-    implementation 'cn.pingyuanren:sdl3:0.2.13'       // 版本号以 Central 上的最新版为准
+    implementation 'cn.pingyuanren:sdl3:0.2.14'       // 版本号以 Central 上的最新版为准
     implementation 'com.badlogicgames.gdx:gdx:1.14.2'
 
     // 要用 FreeType 字体的话（sdl3 自己不需要）
